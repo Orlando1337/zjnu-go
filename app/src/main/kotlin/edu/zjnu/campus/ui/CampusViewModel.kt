@@ -1,0 +1,628 @@
+package edu.zjnu.campus.ui
+
+import android.app.Application
+import android.content.Intent
+import androidx.core.content.FileProvider
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import edu.zjnu.campus.core.AppContainer
+import edu.zjnu.campus.data.ScheduleRepository
+import edu.zjnu.campus.data.model.LoginOutcome
+import edu.zjnu.campus.data.model.MfaChallenge
+import edu.zjnu.campus.data.model.MyBookingRecord
+import edu.zjnu.campus.data.model.OrderPreview
+import edu.zjnu.campus.data.model.ScheduleSnapshot
+import edu.zjnu.campus.data.model.SelectedBookingCell
+import edu.zjnu.campus.data.model.SemesterOption
+import edu.zjnu.campus.data.model.UpdateCheckResult
+import edu.zjnu.campus.data.model.UpdateDownloadState
+import edu.zjnu.campus.data.model.VenueDate
+import edu.zjnu.campus.data.model.VenueDaySchedule
+import edu.zjnu.campus.data.model.VenueInfo
+import edu.zjnu.campus.worker.ScheduleSyncWorker
+import java.io.File
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class AppTab(val label: String) {
+  SCHEDULE("课表"),
+  VENUES("场馆"),
+  ORDERS("预约"),
+  ACCOUNT("账号"),
+}
+
+data class CampusUiState(
+  val currentTab: AppTab = AppTab.SCHEDULE,
+  val snackbarMessage: String? = null,
+
+  // 认证状态
+  val isLoggedIn: Boolean = false,
+  val isAuthLoading: Boolean = false,
+  val authError: String? = null,
+  val mfaChallenge: MfaChallenge? = null,
+  val mfaStatusTip: String? = null,
+  val mfaCooldownSec: Int = 0,
+  val deviceBfpTail: String = "",
+
+  // 课表状态
+  val schedule: ScheduleSnapshot? = null,
+  val isSyncingSchedule: Boolean = false,
+  val selectedWeek: Int = 1,
+  val showTodayOnly: Boolean = false,
+  val autoSyncEnabled: Boolean = true,
+  val termStartDate: String = ScheduleRepository.defaultTermStartDate(),
+  val semesterOptions: List<SemesterOption> = ScheduleRepository.availableSemesters(),
+
+  // 场馆状态
+  val venues: List<VenueInfo> = emptyList(),
+  val selectedVenue: VenueInfo? = null,
+  val venueDates: List<VenueDate> = emptyList(),
+  val selectedDate: VenueDate? = null,
+  val daySchedule: VenueDaySchedule? = null,
+  val isLoadingVenues: Boolean = false,
+  val selectedCells: List<SelectedBookingCell> = emptyList(),
+  val orderPreview: OrderPreview? = null,
+  val isSubmittingOrder: Boolean = false,
+
+  // 我的预约状态
+  val myBookings: List<MyBookingRecord> = emptyList(),
+  val isLoadingOrders: Boolean = false,
+
+  // 云更新状态
+  val currentVersionCode: Int = 0,
+  val currentVersionName: String = "",
+  val updateSource: String = "",
+  val updateMirrorPrefix: String = "",
+  val autoCheckUpdate: Boolean = true,
+  val isCheckingUpdate: Boolean = false,
+  val availableUpdate: UpdateCheckResult? = null,
+  val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
+)
+
+class CampusViewModel(application: Application) : AndroidViewModel(application) {
+  private val container = AppContainer.get(application)
+  private val authRepo = container.authRepository
+  private val scheduleRepo = container.scheduleRepository
+  private val tycgRepo = container.tycgRepository
+  private val updateRepo = container.updateRepository
+
+  private val _ui = MutableStateFlow(CampusUiState())
+  val ui: StateFlow<CampusUiState> = _ui.asStateFlow()
+
+  private var cooldownJob: Job? = null
+  private var updateDownloadJob: Job? = null
+
+  init {
+    val cached = scheduleRepo.loadCachedSnapshot()
+    val termStart = cached?.termStartDate ?: scheduleRepo.getSavedTermStartDate()
+    val autoSync = scheduleRepo.isAutoSyncEnabled()
+    val bfp = container.cookieJar.getOrCreateDeviceBfp(reset = false)
+    val (verCode, verName) = updateRepo.currentVersion()
+    val updateSource = updateRepo.getUpdateSource()
+    val updateMirror = updateRepo.getMirrorPrefix()
+    val autoCheck = updateRepo.isAutoCheckEnabled()
+    _ui.update {
+      it.copy(
+        schedule = cached,
+        termStartDate = termStart,
+        selectedWeek = ScheduleRepository.currentWeekNumber(termStart),
+        autoSyncEnabled = autoSync,
+        deviceBfpTail = bfp.takeLast(6),
+        currentVersionCode = verCode,
+        currentVersionName = verName,
+        updateSource = updateSource,
+        updateMirrorPrefix = updateMirror,
+        autoCheckUpdate = autoCheck,
+      )
+    }
+    if (autoSync) {
+      ScheduleSyncWorker.schedulePeriodic(application)
+    }
+    checkSessionSilently()
+    if (autoCheck && updateSource.isNotBlank()) {
+      checkForUpdate(silent = true)
+    }
+  }
+
+  fun selectTab(tab: AppTab) {
+    _ui.update { it.copy(currentTab = tab) }
+    when (tab) {
+      AppTab.VENUES -> if (_ui.value.venues.isEmpty() && _ui.value.isLoggedIn) loadVenues()
+      AppTab.ORDERS -> if (_ui.value.isLoggedIn) loadMyBookings()
+      else -> Unit
+    }
+  }
+
+  fun clearSnackbar() {
+    _ui.update { it.copy(snackbarMessage = null) }
+  }
+
+  private fun notify(msg: String) {
+    _ui.update { it.copy(snackbarMessage = msg) }
+  }
+
+  // ==================== 认证与交互式二验 ====================
+
+  fun checkSessionSilently(showToast: Boolean = false) {
+    viewModelScope.launch {
+      _ui.update { it.copy(isAuthLoading = true, authError = null) }
+      val valid = authRepo.checkSessionValid()
+      _ui.update { it.copy(isLoggedIn = valid, isAuthLoading = false) }
+      if (showToast) {
+        notify(if (valid) "当前 WebVPN 会话有效" else "未登录或会话已过期，请重新登录")
+      }
+      if (valid && _ui.value.schedule == null) {
+        syncSchedule()
+      }
+    }
+  }
+
+  fun login(username: String, password: String, rememberMe: Boolean) {
+    if (username.isBlank() || password.isBlank()) {
+      _ui.update { it.copy(authError = "请输入学号/工号和密码") }
+      return
+    }
+    viewModelScope.launch {
+      _ui.update { it.copy(isAuthLoading = true, authError = null, mfaChallenge = null, mfaStatusTip = null) }
+      when (val outcome = authRepo.loginWithPassword(username, password, rememberMe = rememberMe)) {
+        is LoginOutcome.LoggedIn -> {
+          _ui.update { it.copy(isLoggedIn = true, isAuthLoading = false, mfaChallenge = null) }
+          notify("统一身份认证登录成功！")
+          syncSchedule()
+        }
+        is LoginOutcome.MfaRequired -> {
+          _ui.update {
+            it.copy(
+              isAuthLoading = false,
+              mfaChallenge = outcome.challenge,
+              mfaStatusTip = "检测到非可信设备，请选择验证方式并获取验证码",
+            )
+          }
+        }
+        is LoginOutcome.CaptchaRequired -> {
+          _ui.update { it.copy(isAuthLoading = false, authError = outcome.message) }
+        }
+        is LoginOutcome.Failed -> {
+          _ui.update { it.copy(isAuthLoading = false, authError = outcome.message) }
+        }
+      }
+    }
+  }
+
+  fun switchMfaMethod(targetType: String) {
+    val ch = _ui.value.mfaChallenge ?: return
+    viewModelScope.launch {
+      _ui.update { it.copy(isAuthLoading = true, authError = null) }
+      authRepo.switchMfaMethod(ch, targetType).fold(
+        onSuccess = { updated ->
+          _ui.update {
+            it.copy(
+              isAuthLoading = false,
+              mfaChallenge = updated,
+              mfaStatusTip = "已切换验证方式，请点击「发送验证码」",
+            )
+          }
+        },
+        onFailure = { e ->
+          _ui.update { it.copy(isAuthLoading = false, authError = e.message ?: "切换失败") }
+        },
+      )
+    }
+  }
+
+  fun sendMfaCode() {
+    val ch = _ui.value.mfaChallenge ?: return
+    viewModelScope.launch {
+      _ui.update { it.copy(isAuthLoading = true, authError = null) }
+      authRepo.sendMfaDynamicCode(ch).fold(
+        onSuccess = { (msg, cooldown) ->
+          _ui.update { it.copy(isAuthLoading = false, mfaStatusTip = msg) }
+          startCooldown(cooldown)
+        },
+        onFailure = { e ->
+          _ui.update { it.copy(isAuthLoading = false, authError = e.message ?: "发送验证码失败") }
+        },
+      )
+    }
+  }
+
+  private fun startCooldown(seconds: Int) {
+    cooldownJob?.cancel()
+    cooldownJob = viewModelScope.launch {
+      var remain = seconds.coerceAtLeast(0)
+      while (remain > 0) {
+        _ui.update { it.copy(mfaCooldownSec = remain) }
+        delay(1000L)
+        remain--
+      }
+      _ui.update { it.copy(mfaCooldownSec = 0) }
+    }
+  }
+
+  fun submitMfaCode(code: String, trustDevice: Boolean) {
+    val ch = _ui.value.mfaChallenge ?: return
+    viewModelScope.launch {
+      _ui.update { it.copy(isAuthLoading = true, authError = null) }
+      when (val outcome = authRepo.submitMfaCode(ch, code, trustDevice)) {
+        is LoginOutcome.LoggedIn -> {
+          cooldownJob?.cancel()
+          _ui.update {
+            it.copy(
+              isLoggedIn = true,
+              isAuthLoading = false,
+              mfaChallenge = null,
+              mfaStatusTip = null,
+              mfaCooldownSec = 0,
+              currentTab = AppTab.SCHEDULE,
+            )
+          }
+          notify("二次验证通过，正在自动同步课表……")
+          syncSchedule()
+        }
+        is LoginOutcome.Failed -> {
+          _ui.update { it.copy(isAuthLoading = false, authError = outcome.message) }
+        }
+        else -> {
+          _ui.update { it.copy(isAuthLoading = false, authError = "二验未完成，请重试") }
+        }
+      }
+    }
+  }
+
+  fun cancelMfa() {
+    cooldownJob?.cancel()
+    _ui.update { it.copy(mfaChallenge = null, mfaStatusTip = null, mfaCooldownSec = 0, authError = null) }
+  }
+
+  fun logout(resetDeviceBfp: Boolean = false) {
+    authRepo.clearSession(resetDeviceBfp)
+    tycgRepo.clearToken()
+    val bfp = container.cookieJar.getOrCreateDeviceBfp(reset = false)
+    _ui.update {
+      it.copy(
+        isLoggedIn = false,
+        mfaChallenge = null,
+        venues = emptyList(),
+        daySchedule = null,
+        selectedCells = emptyList(),
+        myBookings = emptyList(),
+        deviceBfpTail = bfp.takeLast(6),
+      )
+    }
+    notify(if (resetDeviceBfp) "已清除会话并重置设备标识" else "已退出登录（已保留可信设备标识）")
+  }
+
+  // ==================== 课表自动同步与设置 ====================
+
+  fun syncSchedule(xnm: String? = null, xqm: String? = null) {
+    viewModelScope.launch {
+      _ui.update { it.copy(isSyncingSchedule = true) }
+      scheduleRepo.syncSchedule(xnm, xqm).fold(
+        onSuccess = { snap ->
+          _ui.update {
+            it.copy(
+              schedule = snap,
+              isSyncingSchedule = false,
+              isLoggedIn = true,
+              selectedWeek = ScheduleRepository.currentWeekNumber(snap.termStartDate),
+            )
+          }
+          notify("课表同步完成：${snap.semesterLabel}（共 ${snap.courses.size} 条课程安排）")
+        },
+        onFailure = { e ->
+          _ui.update { it.copy(isSyncingSchedule = false) }
+          notify("课表同步失败：${e.message}")
+        },
+      )
+    }
+  }
+
+  fun setWeek(week: Int) {
+    _ui.update { it.copy(selectedWeek = week.coerceIn(1, 22)) }
+  }
+
+  fun toggleScheduleViewMode(todayOnly: Boolean) {
+    _ui.update { it.copy(showTodayOnly = todayOnly) }
+  }
+
+  fun toggleAutoSync(enabled: Boolean) {
+    scheduleRepo.setAutoSyncEnabled(enabled)
+    _ui.update { it.copy(autoSyncEnabled = enabled) }
+    val app = getApplication<Application>()
+    if (enabled) {
+      ScheduleSyncWorker.schedulePeriodic(app)
+      notify("已开启后台自动同步课表（每 12 小时）")
+    } else {
+      ScheduleSyncWorker.cancel(app)
+      notify("已关闭后台自动同步课表")
+    }
+  }
+
+  fun updateTermStartDate(dateStr: String) {
+    val trimmed = dateStr.trim()
+    val parsed = runCatching { java.time.LocalDate.parse(trimmed) }.getOrNull()
+    if (parsed == null) {
+      notify("日期格式无效，请使用 YYYY-MM-DD（如 2026-09-07）")
+      return
+    }
+    scheduleRepo.setSavedTermStartDate(trimmed)
+    _ui.update {
+      it.copy(
+        termStartDate = trimmed,
+        schedule = it.schedule?.copy(termStartDate = trimmed),
+        selectedWeek = ScheduleRepository.currentWeekNumber(trimmed),
+      )
+    }
+    notify("已更新第1周开学日期为 $trimmed")
+  }
+
+  fun createExportIcsIntent(): Intent? {
+    val snap = _ui.value.schedule ?: return null
+    val app = getApplication<Application>()
+    val file = scheduleRepo.exportIcsFile(snap)
+    val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+    return Intent(Intent.ACTION_SEND).apply {
+      type = "text/calendar"
+      putExtra(Intent.EXTRA_STREAM, uri)
+      putExtra(Intent.EXTRA_SUBJECT, "浙师大课表 ${snap.semesterLabel}")
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+  }
+
+  // ==================== 体育场馆查询与单次确认下单 ====================
+
+  fun loadVenues() {
+    viewModelScope.launch {
+      _ui.update { it.copy(isLoadingVenues = true) }
+      tycgRepo.listVenues().fold(
+        onSuccess = { list ->
+          val chosen = _ui.value.selectedVenue?.takeIf { prev -> list.any { it.id == prev.id } } ?: list.firstOrNull()
+          _ui.update { it.copy(venues = list, selectedVenue = chosen, isLoadingVenues = false, isLoggedIn = true) }
+          if (chosen != null) {
+            selectVenue(chosen)
+          }
+        },
+        onFailure = { e ->
+          _ui.update { it.copy(isLoadingVenues = false) }
+          notify("读取场馆失败：${e.message}")
+        },
+      )
+    }
+  }
+
+  fun selectVenue(venue: VenueInfo) {
+    viewModelScope.launch {
+      _ui.update { it.copy(selectedVenue = venue, selectedCells = emptyList(), isLoadingVenues = true) }
+      tycgRepo.getVenueDates(venue.id).fold(
+        onSuccess = { dates ->
+          val chosenDate = _ui.value.selectedDate?.takeIf { prev -> dates.any { it.date == prev.date } } ?: dates.firstOrNull()
+          _ui.update { it.copy(venueDates = dates, selectedDate = chosenDate) }
+          if (chosenDate != null) {
+            loadDaySchedule(venue, chosenDate)
+          } else {
+            _ui.update { it.copy(isLoadingVenues = false, daySchedule = null) }
+          }
+        },
+        onFailure = { e ->
+          _ui.update { it.copy(isLoadingVenues = false) }
+          notify("读取开放日期失败：${e.message}")
+        },
+      )
+    }
+  }
+
+  fun selectVenueDate(date: VenueDate) {
+    val venue = _ui.value.selectedVenue ?: return
+    _ui.update { it.copy(selectedDate = date, selectedCells = emptyList()) }
+    loadDaySchedule(venue, date)
+  }
+
+  fun refreshCurrentVenue() {
+    val venue = _ui.value.selectedVenue
+    val date = _ui.value.selectedDate
+    if (venue != null && date != null) {
+      loadDaySchedule(venue, date)
+    } else {
+      loadVenues()
+    }
+  }
+
+  private fun loadDaySchedule(venue: VenueInfo, date: VenueDate) {
+    viewModelScope.launch {
+      _ui.update { it.copy(isLoadingVenues = true) }
+      tycgRepo.loadVenueDaySchedule(venue, date).fold(
+        onSuccess = { day ->
+          _ui.update { it.copy(daySchedule = day, isLoadingVenues = false) }
+        },
+        onFailure = { e ->
+          _ui.update { it.copy(isLoadingVenues = false) }
+          notify("读取空闲场次失败：${e.message}")
+        },
+      )
+    }
+  }
+
+  fun toggleCourtSelection(cell: SelectedBookingCell) {
+    val current = _ui.value.selectedCells.toMutableList()
+    val idx = current.indexOfFirst { it.cell.priceId == cell.cell.priceId }
+    if (idx >= 0) {
+      current.removeAt(idx)
+    } else {
+      current.add(cell)
+    }
+    _ui.update { it.copy(selectedCells = current) }
+  }
+
+  fun openOrderPreview() {
+    val day = _ui.value.daySchedule ?: return
+    val cells = _ui.value.selectedCells
+    if (cells.isEmpty()) return
+    val preview = tycgRepo.buildOrderPreview(cells, day.maxCourts, day.maxSlotsPerCourt)
+    _ui.update { it.copy(orderPreview = preview) }
+  }
+
+  fun dismissOrderPreview() {
+    _ui.update { it.copy(orderPreview = null) }
+  }
+
+  fun confirmAndSubmitOrder() {
+    val preview = _ui.value.orderPreview ?: return
+    if (preview.warnings.isNotEmpty()) {
+      notify("所选场地超出场馆限额，已阻止提交")
+      return
+    }
+    viewModelScope.launch {
+      _ui.update { it.copy(isSubmittingOrder = true) }
+      tycgRepo.submitOrder(preview).fold(
+        onSuccess = { msg ->
+          _ui.update { it.copy(isSubmittingOrder = false, orderPreview = null, selectedCells = emptyList()) }
+          notify(msg)
+          refreshCurrentVenue()
+        },
+        onFailure = { e ->
+          _ui.update { it.copy(isSubmittingOrder = false) }
+          notify("预约失败：${e.message}")
+        },
+      )
+    }
+  }
+
+  // ==================== 我的预约 ====================
+
+  fun loadMyBookings() {
+    viewModelScope.launch {
+      _ui.update { it.copy(isLoadingOrders = true) }
+      tycgRepo.getMyBookings().fold(
+        onSuccess = { list ->
+          _ui.update { it.copy(myBookings = list, isLoadingOrders = false, isLoggedIn = true) }
+        },
+        onFailure = { e ->
+          _ui.update { it.copy(isLoadingOrders = false) }
+          notify("获取预约记录失败：${e.message}")
+        },
+      )
+    }
+  }
+
+  // ==================== 云更新（GitHub Releases + SHA-256 校验） ====================
+
+  fun saveUpdateSettings(source: String, mirrorPrefix: String) {
+    val trimmedSource = source.trim()
+    if (trimmedSource.isNotEmpty()) {
+      val valid = runCatching { edu.zjnu.campus.data.UpdateRepository.resolveManifestUrl(trimmedSource) }.isSuccess
+      if (!valid) {
+        notify("更新源格式无效，请填 owner/repo 或 https:// 开头的 version.json 地址")
+        return
+      }
+    }
+    updateRepo.setUpdateSource(trimmedSource)
+    updateRepo.setMirrorPrefix(mirrorPrefix)
+    _ui.update {
+      it.copy(
+        updateSource = updateRepo.getUpdateSource(),
+        updateMirrorPrefix = updateRepo.getMirrorPrefix(),
+      )
+    }
+    notify("已保存云更新源设置")
+  }
+
+  fun toggleAutoCheckUpdate(enabled: Boolean) {
+    updateRepo.setAutoCheckEnabled(enabled)
+    _ui.update { it.copy(autoCheckUpdate = enabled) }
+    notify(if (enabled) "已开启启动时自动检查更新" else "已关闭启动时自动检查更新")
+  }
+
+  fun checkForUpdate(silent: Boolean = false) {
+    if (_ui.value.isCheckingUpdate) return
+    viewModelScope.launch {
+      _ui.update { it.copy(isCheckingUpdate = true) }
+      updateRepo.checkForUpdate().fold(
+        onSuccess = { result ->
+          _ui.update { it.copy(isCheckingUpdate = false) }
+          if (result.hasUpdate) {
+            _ui.update {
+              it.copy(
+                availableUpdate = result,
+                updateDownloadState = UpdateDownloadState.Idle,
+              )
+            }
+          } else if (!silent) {
+            notify("当前已是最新版本 v${result.currentVersionName} (build ${result.currentVersionCode})")
+          }
+        },
+        onFailure = { e ->
+          _ui.update { it.copy(isCheckingUpdate = false) }
+          if (!silent) {
+            notify(e.message ?: "检查更新失败")
+          }
+        },
+      )
+    }
+  }
+
+  fun startDownloadUpdate() {
+    val target = _ui.value.availableUpdate ?: return
+    updateDownloadJob?.cancel()
+    updateDownloadJob = viewModelScope.launch {
+      _ui.update {
+        it.copy(updateDownloadState = UpdateDownloadState.Downloading(0L, target.latest.sizeBytes, viaMirror = false))
+      }
+      updateRepo.downloadAndVerifyApk(
+        result = target,
+        onProgress = { dl, total, viaMirror ->
+          _ui.update {
+            it.copy(updateDownloadState = UpdateDownloadState.Downloading(dl, total, viaMirror))
+          }
+        },
+        onVerifying = {
+          _ui.update { it.copy(updateDownloadState = UpdateDownloadState.Verifying) }
+        },
+      ).fold(
+        onSuccess = { apkFile ->
+          _ui.update {
+            it.copy(
+              updateDownloadState = UpdateDownloadState.ReadyToInstall(
+                apkPath = apkFile.absolutePath,
+                versionName = target.latest.versionName,
+              ),
+            )
+          }
+        },
+        onFailure = { e ->
+          if (e is kotlinx.coroutines.CancellationException) {
+            _ui.update { it.copy(updateDownloadState = UpdateDownloadState.Idle) }
+          } else {
+            _ui.update {
+              it.copy(updateDownloadState = UpdateDownloadState.Failed(e.message ?: "下载更新失败"))
+            }
+          }
+        },
+      )
+    }
+  }
+
+  fun cancelDownloadUpdate() {
+    updateDownloadJob?.cancel()
+    updateDownloadJob = null
+    _ui.update { it.copy(updateDownloadState = UpdateDownloadState.Idle) }
+  }
+
+  fun dismissUpdateDialog() {
+    updateDownloadJob?.cancel()
+    updateDownloadJob = null
+    _ui.update {
+      it.copy(availableUpdate = null, updateDownloadState = UpdateDownloadState.Idle)
+    }
+  }
+
+  fun canInstallPackages(): Boolean = updateRepo.canInstallPackages()
+
+  fun createUnknownSourcesIntent(): Intent = updateRepo.createUnknownSourcesPermissionIntent()
+
+  fun createInstallApkIntent(apkPath: String): Intent = updateRepo.createInstallApkIntent(File(apkPath))
+}

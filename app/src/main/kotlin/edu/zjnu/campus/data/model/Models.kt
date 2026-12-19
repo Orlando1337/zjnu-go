@@ -1,0 +1,168 @@
+package edu.zjnu.campus.data.model
+
+import kotlinx.serialization.Serializable
+
+// ==================== 认证与二验模型 ====================
+
+data class MfaMethod(
+  val type: String,
+  val label: String,
+  val authCodeTypeName: String?,
+)
+
+data class MfaChallenge(
+  val reAuthUrl: String,
+  val currentType: String,
+  val isMultifactor: String,
+  val isSleepAccount: String,
+  val service: String,
+  val reAuthUserId: String,
+  val methods: List<MfaMethod>,
+)
+
+sealed interface LoginOutcome {
+  data object LoggedIn : LoginOutcome
+  data class MfaRequired(val challenge: MfaChallenge) : LoginOutcome
+  data class CaptchaRequired(val message: String) : LoginOutcome
+  data class Failed(val message: String) : LoginOutcome
+}
+
+// ==================== 课表模型 ====================
+
+@Serializable
+data class BellPeriod(
+  val index: Int,
+  val startTime: String,
+  val endTime: String,
+  val section: String,
+)
+
+@Serializable
+data class CourseItem(
+  val id: String,
+  val name: String,
+  val location: String,
+  val teacher: String,
+  val dayOfWeek: Int, // 1=周一 .. 7=周日
+  val startPeriod: Int,
+  val endPeriod: Int,
+  val weeksText: String,
+  val weeks: List<Int>,
+  val campus: String = "",
+  val credits: String = "",
+  val category: String = "",
+  val className: String = "",
+)
+
+@Serializable
+data class SemesterOption(
+  val xnm: String,
+  val xqm: String,
+  val label: String,
+)
+
+@Serializable
+data class ScheduleSnapshot(
+  val xnm: String,
+  val xqm: String,
+  val semesterLabel: String,
+  val termStartDate: String, // YYYY-MM-DD (第1周周一)
+  val lastSyncedEpochMs: Long,
+  val bellSchedule: List<BellPeriod>,
+  val courses: List<CourseItem>,
+)
+
+// ==================== 体育场馆模型 ====================
+
+data class VenueInfo(
+  val id: Int,
+  val name: String,
+  val venueId: Int = 236,
+)
+
+data class VenueDate(
+  val date: String,
+  val week: String,
+  val shortLabel: String,
+)
+
+data class FreeCourtCell(
+  val seatNumber: String,
+  val fieldId: String,
+  val priceId: Int,
+  val timeId: Int,
+  val mealId: Int,
+  val timePrice: String,
+  val fieldType: String,
+  val leftNum: Int,
+)
+
+data class TimeSlotAvailability(
+  val timeRange: String,
+  val startTime: String,
+  val endTime: String,
+  val freeCourts: List<FreeCourtCell>,
+)
+
+data class VenueDaySchedule(
+  val venue: VenueInfo,
+  val date: VenueDate,
+  val totalFields: Int,
+  val maxCourts: Int,
+  val maxSlotsPerCourt: Int,
+  val payListKeys: List<String>,
+  val slots: List<TimeSlotAvailability>,
+  val errorMessage: String? = null,
+)
+
+data class SelectedBookingCell(
+  val venue: VenueInfo,
+  val date: String,
+  val timeRange: String,
+  val cell: FreeCourtCell,
+)
+
+data class OrderPreview(
+  val url: String,
+  val jsonBody: String,
+  val totalPrice: String,
+  val warnings: List<String>,
+)
+
+data class MyBookingRecord(
+  val title: String,
+  val date: String,
+  val timeText: String,
+  val statusText: String,
+)
+
+// ==================== 云更新模型 ====================
+
+@Serializable
+data class CloudReleaseInfo(
+  val versionCode: Int,
+  val versionName: String,
+  val apkUrl: String,
+  val sha256: String = "",
+  val sizeBytes: Long = 0L,
+  val releaseNotes: String = "",
+  val publishedAt: String = "",
+  val forceUpdate: Boolean = false,
+)
+
+data class UpdateCheckResult(
+  val currentVersionCode: Int,
+  val currentVersionName: String,
+  val latest: CloudReleaseInfo,
+  val hasUpdate: Boolean,
+  val resolvedApkUrl: String,
+  val manifestSourceLabel: String,
+)
+
+sealed interface UpdateDownloadState {
+  data object Idle : UpdateDownloadState
+  data class Downloading(val downloadedBytes: Long, val totalBytes: Long, val viaMirror: Boolean) : UpdateDownloadState
+  data object Verifying : UpdateDownloadState
+  data class ReadyToInstall(val apkPath: String, val versionName: String) : UpdateDownloadState
+  data class Failed(val message: String) : UpdateDownloadState
+}

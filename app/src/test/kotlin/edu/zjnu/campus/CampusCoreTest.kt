@@ -1,0 +1,321 @@
+package edu.zjnu.campus
+
+import com.sun.net.httpserver.HttpServer
+import edu.zjnu.campus.core.CampusHttp
+import edu.zjnu.campus.core.CasCrypto
+import edu.zjnu.campus.core.Redactor
+import edu.zjnu.campus.core.WrdVpn
+import okhttp3.CookieJar
+import java.net.InetSocketAddress
+import edu.zjnu.campus.data.AuthRepository
+import edu.zjnu.campus.data.ScheduleRepository
+import edu.zjnu.campus.data.TycgRepository
+import edu.zjnu.campus.data.UpdateRepository
+import edu.zjnu.campus.data.model.CloudReleaseInfo
+import edu.zjnu.campus.data.model.FreeCourtCell
+import java.io.File
+import edu.zjnu.campus.data.model.ScheduleSnapshot
+import edu.zjnu.campus.data.model.SelectedBookingCell
+import edu.zjnu.campus.data.model.VenueInfo
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+class CampusCoreTest {
+
+  @Test
+  fun testWrdVpnEncodingMatchesRealZjnuHosts() {
+    val key = "wrdvpnisthebest!".toByteArray(Charsets.UTF_8)
+    val iv = "wrdvpnisthebest!".toByteArray(Charsets.UTF_8)
+    val ivHex = iv.joinToString("") { "%02x".format(it) }
+
+    for ((host, expected) in WrdVpn.knownEncodedHosts) {
+      val cipher = Cipher.getInstance("AES/CFB128/NoPadding")
+      cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+      val computed = ivHex + cipher.doFinal(host.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+      assertEquals("WRDVPN mismatch for $host", expected, computed)
+    }
+
+    assertEquals(
+      "https://webvpn.zjnu.edu.cn/https/${WrdVpn.knownEncodedHosts["tycg.zjnu.edu.cn"]}/",
+      WrdVpn.toWebVpnUrl("https://tycg.zjnu.edu.cn/"),
+    )
+    assertEquals(
+      "https://webvpn.zjnu.edu.cn/https/${WrdVpn.knownEncodedHosts["jwdd.zjnu.edu.cn"]}/sso/jziotlogin",
+      WrdVpn.toWebVpnUrl("https://jwdd.zjnu.edu.cn/sso/jziotlogin"),
+    )
+  }
+
+  @Test
+  fun testCasPasswordEncryptionRoundTrip() {
+    val salt = "AbCdEfGh12345678"
+    val rawPw = "ZjnuP@ssw0rd!中文"
+    val encrypted = CasCrypto.encryptPassword(rawPw, salt)
+    val rawBytes = Base64.getDecoder().decode(encrypted)
+
+    val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+    cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(salt.toByteArray(Charsets.UTF_8), "AES"), IvParameterSpec("0000000000000000".toByteArray()))
+    val decrypted = cipher.doFinal(rawBytes)
+    val recovered = String(decrypted, 64, decrypted.size - 64, Charsets.UTF_8)
+    assertEquals(rawPw, recovered)
+    val prefixTail = String(decrypted, 16, 48, Charsets.US_ASCII)
+    assertTrue(prefixTail.all { it in CasCrypto.AES_CHARS })
+  }
+
+  @Test
+  fun testParseLoginFormAndMfaChallenge() {
+    val loginHtml = """
+      <form id="pwdFromId" method="post" action="/http/abc/authserver/login">
+        <input id="username" name="username" type="text" value="" />
+        <input id="password" name="passwordText" type="password" value="" />
+        <input id="saltPassword" name="password" type="hidden" value="" />
+        <input id="rememberMe" name="rememberMe" type="checkbox" value="true" />
+        <input id="execution" name="execution" type="hidden" value="e1s1" />
+        <input id="pwdEncryptSalt" type="hidden" value="Mcjrlj7aG6O1gZmb" />
+      </form>
+    """.trimIndent()
+    val pageUrl = "https://webvpn.zjnu.edu.cn/http/abc/authserver/login?service=https%3A%2F%2Fwebvpn.zjnu.edu.cn%2Flogin"
+    val form = AuthRepository.parseLoginForm(loginHtml, pageUrl)
+    assertNotNull(form)
+    assertEquals(pageUrl, form!!.submitUrl)
+    assertEquals("Mcjrlj7aG6O1gZmb", form.salt)
+    assertFalse(form.fields.containsKey("passwordText"))
+    assertEquals("e1s1", form.fields["execution"])
+
+    val mfaHtml = """
+      <div class="reauth-tab-item" data-type="4">企业微信验证码</div>
+      <div class="reauth-tab-item" data-type="3">短信验证码</div>
+      <a class="reauth-tab-more-item" id="11">邮箱验证码</a>
+      <script>
+      var reAuthParams = {
+        "isSleepAccount": "0",
+        "reAuthType": "4",
+        "isMultifactor": "true",
+        "service": "https:\/\/webvpn.zjnu.edu.cn\/login?cas_login=true",
+        "reAuthUserId": "202400000001"
+      };
+      </script>
+    """.trimIndent()
+    val ch = AuthRepository.parseMfaChallenge(
+      "https://webvpn.zjnu.edu.cn/http/abc/authserver/reAuthCheck/reAuthLoginView.do",
+      mfaHtml,
+      "202400000001",
+    )
+    assertNotNull(ch)
+    assertEquals("4", ch!!.currentType)
+    assertEquals("https://webvpn.zjnu.edu.cn/login?cas_login=true", ch.service)
+    assertEquals(listOf("4", "3", "11"), ch.methods.map { it.type })
+  }
+
+  @Test
+  fun testScheduleParsingAndIcsExport() {
+    assertEquals(listOf(2, 3, 4), ScheduleRepository.parseWeeks("2-4周"))
+    assertEquals(listOf(1, 3, 5), ScheduleRepository.parseWeeks("1-6周(单)"))
+    assertEquals(listOf(2, 4, 6), ScheduleRepository.parseWeeks("1-6周(双)"))
+    assertEquals(listOf(1, 5, 6, 7), ScheduleRepository.parseWeeks("1周,5-7周"))
+    assertEquals(10 to 11, ScheduleRepository.parsePeriods("10-11"))
+    assertEquals(11 to 11, ScheduleRepository.parsePeriods("11-11"))
+
+    val payload = Json.parseToJsonElement(
+      """
+      {
+        "kbList": [
+          {
+            "kcmc": "高等分析化学",
+            "cdmc": "17-131",
+            "xm": "测试教师",
+            "xqj": "1",
+            "jcs": "10-11",
+            "zcd": "2-3周",
+            "xqmc": "主校区（金华）",
+            "xf": "2.0",
+            "kch_id": "C001"
+          }
+        ]
+      }
+      """.trimIndent()
+    ).jsonObject
+    val courses = ScheduleRepository.parseCourses(payload)
+    assertEquals(1, courses.size)
+    assertEquals("高等分析化学", courses[0].name)
+    assertEquals(10, courses[0].startPeriod)
+    assertEquals(11, courses[0].endPeriod)
+    assertEquals(listOf(2, 3), courses[0].weeks)
+
+    val snapshot = ScheduleSnapshot(
+      xnm = "2026",
+      xqm = "3",
+      semesterLabel = "2026-2027 第1学期",
+      termStartDate = "2026-09-07",
+      lastSyncedEpochMs = 0L,
+      bellSchedule = ScheduleRepository.DEFAULT_ZJNU_BELLS,
+      courses = courses,
+    )
+    val ics = ScheduleRepository.buildIcsContent(snapshot)
+    assertTrue("BEGIN:VCALENDAR" in ics)
+    assertTrue("SUMMARY:高等分析化学" in ics)
+    assertTrue("LOCATION:17-131" in ics)
+    assertTrue("DTSTART;TZID=Asia/Shanghai:20260914T180000" in ics)
+    assertTrue("DTEND;TZID=Asia/Shanghai:20260914T192500" in ics)
+  }
+
+  @Test
+  fun testTycgOrderPreviewAndLimits() {
+    assertEquals("abc123", TycgRepository.extractTokenFromFragment("/?token=abc123"))
+    val venue = VenueInfo(id = 84, name = "综合馆羽毛球馆")
+    val s1 = SelectedBookingCell(venue, "2026-12-20", "08:00-09:00", FreeCourtCell("1", "416", 10098, 1077, 152, "0.00", "1", 1))
+    val s2 = SelectedBookingCell(venue, "2026-12-20", "09:00-10:00", FreeCourtCell("1", "416", 10099, 1078, 152, "0.00", "1", 1))
+    val preview = TycgRepository.buildCreateOrderPreview(
+      tycgBaseUrl = "https://webvpn.zjnu.edu.cn/https/abc/",
+      selected = listOf(s1, s2),
+      maxCourts = 1,
+      maxSlotsPerCourt = 1,
+    )
+    assertEquals(1, preview.warnings.size)
+    val outer = Json.parseToJsonElement(preview.jsonBody).jsonObject
+    assertEquals("84", outer["goods_id"]!!.jsonPrimitive.content)
+    assertEquals("3", outer["order_type"]!!.jsonPrimitive.content)
+    val inner = Json.parseToJsonElement(outer["other_param"]!!.jsonPrimitive.content).jsonObject
+    assertEquals("10098,10099", inner["price_ids"]!!.jsonPrimitive.content)
+    assertEquals("1077,1078", inner["time_ids"]!!.jsonPrimitive.content)
+    assertEquals("416,416", inner["field_ids"]!!.jsonPrimitive.content)
+  }
+
+  @Test
+  fun testRedaction() {
+    assertEquals(
+      "https://webvpn.zjnu.edu.cn/h5/index.html?v=1#/?token=<value>",
+      Redactor.redactUrl("https://webvpn.zjnu.edu.cn/h5/index.html?v=1#/?token=secret_jwt"),
+    )
+    val txt = Redactor.redactText("你好，张三 | 13812345678 | a@b.edu.cn | 202400001234")
+    assertFalse("张三" in txt)
+    assertFalse("13812345678" in txt)
+    assertFalse("a@b.edu.cn" in txt)
+    assertFalse("202400001234" in txt)
+  }
+
+  @Test
+  fun testFollowGetRedirectsThroughCasSilentSso() {
+    var casHasSession = true
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    try {
+      server.createContext("/tycg/") { ex ->
+        ex.responseHeaders.add("Location", "/tycg/api/cas_auth/auth")
+        ex.sendResponseHeaders(301, -1)
+        ex.close()
+      }
+      server.createContext("/tycg/api/cas_auth/auth") { ex ->
+        val q = ex.requestURI.rawQuery.orEmpty()
+        if ("ticket=ST-OK" in q) {
+          ex.responseHeaders.add("Location", "/tycg/h5/index.html?v=1#/?token=FAKE_SPA_TOKEN_99")
+          ex.sendResponseHeaders(302, -1)
+        } else {
+          ex.responseHeaders.add("Location", "/authserver/login?service=tycg")
+          ex.sendResponseHeaders(302, -1)
+        }
+        ex.close()
+      }
+      server.createContext("/authserver/login") { ex ->
+        if (casHasSession) {
+          ex.responseHeaders.add("Location", "/tycg/api/cas_auth/auth?ticket=ST-OK")
+          ex.sendResponseHeaders(302, -1)
+        } else {
+          val bytes = "<html><title>统一身份认证平台</title></html>".toByteArray()
+          ex.sendResponseHeaders(200, bytes.size.toLong())
+          ex.responseBody.write(bytes)
+        }
+        ex.close()
+      }
+      server.createContext("/tycg/h5/index.html") { ex ->
+        val bytes = "<html><title>uview-cli</title></html>".toByteArray()
+        ex.sendResponseHeaders(200, bytes.size.toLong())
+        ex.responseBody.write(bytes)
+        ex.close()
+      }
+      server.start()
+      val base = "http://127.0.0.1:${server.address.port}"
+      val client = CampusHttp.buildClient(CookieJar.NO_COOKIES)
+
+      // 1) 有效会话：必须穿透 /authserver/login 的 302 静默签发 ticket，并拿到 Fragment Token
+      val okRes = CampusHttp.followGetRedirects(client, "$base/tycg/")
+      assertEquals(200, okRes.statusCode)
+      assertTrue("/h5/index.html" in okRes.finalUrl)
+      assertEquals("FAKE_SPA_TOKEN_99", TycgRepository.extractTokenFromFragment(okRes.lastFragment.orEmpty()))
+
+      // 2) 会话真正失效：/authserver/login 返回 200 登录页时，才判定为过期
+      casHasSession = false
+      val expiredRes = CampusHttp.followGetRedirects(client, "$base/tycg/")
+      assertEquals(200, expiredRes.statusCode)
+      assertTrue("/authserver/login" in expiredRes.finalUrl)
+    } finally {
+      server.stop(0)
+    }
+  }
+
+  @Test
+  fun testCloudUpdateManifestMirrorAndSha256() {
+    assertEquals(
+      "https://github.com/alice/zjnu-campus-app/releases/latest/download/version.json",
+      UpdateRepository.resolveManifestUrl("alice/zjnu-campus-app"),
+    )
+    assertEquals(
+      "https://github.com/alice/zjnu-campus-app/releases/latest/download/version.json",
+      UpdateRepository.resolveManifestUrl("https://github.com/alice/zjnu-campus-app/"),
+    )
+    assertEquals(
+      "https://cdn.example.com/app/version.json",
+      UpdateRepository.resolveManifestUrl("https://cdn.example.com/app/version.json"),
+    )
+
+    val relApk = UpdateRepository.resolveApkUrl(
+      "https://github.com/alice/zjnu-campus-app/releases/latest/download/version.json",
+      "zjnu-campus-v1.1.0.apk",
+    )
+    assertEquals(
+      "https://github.com/alice/zjnu-campus-app/releases/latest/download/zjnu-campus-v1.1.0.apk",
+      relApk,
+    )
+
+    val candidates = UpdateRepository.buildCandidateUrls(relApk, "ghfast.top")
+    assertEquals(2, candidates.size)
+    assertEquals("https://ghfast.top/$relApk" to true, candidates[0])
+    assertEquals(relApk to false, candidates[1])
+
+    val directOnly = UpdateRepository.buildCandidateUrls(relApk, "")
+    assertEquals(listOf(relApk to false), directOnly)
+
+    val parsed = Json { ignoreUnknownKeys = true }.decodeFromString<CloudReleaseInfo>(
+      """
+      {
+        "versionCode": 4,
+        "versionName": "1.2.0",
+        "apkUrl": "https://github.com/alice/zjnu-campus-app/releases/download/v1.2.0/zjnu-campus-v1.2.0.apk",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "sizeBytes": 18000000,
+        "releaseNotes": "测试更新"
+      }
+      """.trimIndent(),
+    )
+    assertEquals(4, parsed.versionCode)
+    assertEquals("1.2.0", parsed.versionName)
+
+    val tmp = File.createTempFile("zjnu_sha_test_", ".bin")
+    try {
+      tmp.writeText("zjnu-update-test", Charsets.UTF_8)
+      val digest = UpdateRepository.computeSha256(tmp)
+      assertEquals(64, digest.length)
+      assertTrue(digest.all { it in '0'..'9' || it in 'a'..'f' })
+    } finally {
+      tmp.delete()
+    }
+  }
+}
