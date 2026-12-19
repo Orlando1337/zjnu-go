@@ -1,9 +1,9 @@
 ﻿<#
 .SYNOPSIS
-    浙师大助手（zjnu-campus-app）本地一键打包 + 生成云更新 version.json + 可选发布到 GitHub Releases。
+    浙师大助手（zjnu-go）本地一键打包 + 生成云更新 version.json + 可选发布到 GitHub Releases。
 .EXAMPLE
     # 首次发版（自动保存仓库名到 .release-config.json，不自动上传，产物在 dist/ 下）
-    .\scripts\release.ps1 -Repo "YourName/zjnu-campus-app" -Notes "新增云更新"
+    .\scripts\release.ps1 -Repo "YourName/zjnu-go" -Notes "新增云更新"
 
     # 以后发版并自动递增版本号 + 上传到 GitHub Releases（需先执行一次 gh auth login）
     .\scripts\release.ps1 -Bump -VersionName "1.2.0" -Notes "修复已知问题" -Upload
@@ -45,7 +45,7 @@ if ($Repo -match '^https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.g
 
 if (-not [string]::IsNullOrWhiteSpace($Repo)) {
     if ($Repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
-        throw "Repo 格式应为 owner/repo，例如 YourName/zjnu-campus-app，当前为: $Repo"
+        throw "Repo 格式应为 owner/repo，例如 YourName/zjnu-go，当前为: $Repo"
     }
     $cfgJson = @{ repo = $Repo; mirror = $Mirror } | ConvertTo-Json -Depth 2
     [System.IO.File]::WriteAllText($ConfigFile, $cfgJson, (New-Object System.Text.UTF8Encoding($false)))
@@ -121,7 +121,8 @@ $tag = "v$newName"
 $distDir = Join-Path $ProjectRoot "dist\$tag"
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 
-$apkFileName = "zjnu-campus-$tag.apk"
+# 固定发布包名：所有版本统一使用 zjnu-go.apk，便于固定直链下载
+$apkFileName = "zjnu-go.apk"
 $destApk = Join-Path $distDir $apkFileName
 Copy-Item -Path $builtApk -Destination $destApk -Force
 
@@ -190,7 +191,7 @@ if ($Upload) {
         Write-Host "     gh release create $tag `"$destApk`" `"$manifestPath`" --repo $Repo --title `"浙师大助手 $tag`" --notes `"$Notes`" --latest"
         Write-Host "  2) 网页手动上传：打开 https://github.com/$Repo/releases/new ，Tag 填 $tag ，拖入上面两个文件并勾选 Set as the latest release。"
     } else {
-        Write-Host "  1) 新建公开 GitHub 仓库（如 YourName/zjnu-campus-app）"
-        Write-Host "  2) 运行: .\scripts\release.ps1 -Repo `"YourName/zjnu-campus-app`" -Upload"
+        Write-Host "  1) 新建公开 GitHub 仓库（如 YourName/zjnu-go）"
+        Write-Host "  2) 运行: .\scripts\release.ps1 -Repo `"YourName/zjnu-go`" -Upload"
     }
 }

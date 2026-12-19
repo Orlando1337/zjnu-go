@@ -30,7 +30,7 @@
 ## 下载与安装
 
 - **系统要求**：Android 8.0（API 26）及以上
-- **安装包下载**：前往 [GitHub Releases 最新版本](https://github.com/Orlando1337/zjnu-go/releases/latest) 下载 `zjnu-campus-v*.apk` 安装即可。
+- **安装包下载**：前往 [GitHub Releases 最新版本](https://github.com/Orlando1337/zjnu-go/releases/latest) 下载 `zjnu-go.apk` 安装即可。
 - **后续更新**：安装后可直接在 App 内 **账号 → 应用云更新** 一键检查并覆盖更新，无需手动重复下载。
 
 ## 隐私与安全说明
