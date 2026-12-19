@@ -4,11 +4,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.ui.Modifier
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import edu.zjnu.campus.ui.CampusApp
+import edu.zjnu.campus.ui.CampusViewModel
 import edu.zjnu.campus.ui.theme.ZJNUCampusTheme
 
 class MainActivity : ComponentActivity() {
@@ -16,13 +16,10 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     setContent {
-      ZJNUCampusTheme {
-        Surface(
-          modifier = Modifier.fillMaxSize(),
-          color = MaterialTheme.colorScheme.background,
-        ) {
-          CampusApp()
-        }
+      val vm: CampusViewModel = viewModel()
+      val ui by vm.ui.collectAsStateWithLifecycle()
+      ZJNUCampusTheme(themeMode = ui.themeMode) {
+        CampusApp(vm = vm)
       }
     }
   }

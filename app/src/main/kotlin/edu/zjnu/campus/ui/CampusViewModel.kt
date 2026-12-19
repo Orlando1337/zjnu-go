@@ -1,12 +1,14 @@
 package edu.zjnu.campus.ui
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import edu.zjnu.campus.core.AppContainer
 import edu.zjnu.campus.data.ScheduleRepository
+import edu.zjnu.campus.ui.theme.ThemeMode
 import edu.zjnu.campus.data.model.LoginOutcome
 import edu.zjnu.campus.data.model.MfaChallenge
 import edu.zjnu.campus.data.model.MyBookingRecord
@@ -39,6 +41,7 @@ enum class AppTab(val label: String) {
 data class CampusUiState(
   val currentTab: AppTab = AppTab.SCHEDULE,
   val snackbarMessage: String? = null,
+  val themeMode: ThemeMode = ThemeMode.SYSTEM,
 
   // 认证状态
   val isLoggedIn: Boolean = false,
@@ -91,6 +94,8 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
   private val tycgRepo = container.tycgRepository
   private val updateRepo = container.updateRepository
 
+  private val themePrefs = application.getSharedPreferences("zjnu_theme_prefs", Context.MODE_PRIVATE)
+
   private val _ui = MutableStateFlow(CampusUiState())
   val ui: StateFlow<CampusUiState> = _ui.asStateFlow()
 
@@ -106,8 +111,10 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
     val updateSource = updateRepo.getUpdateSource()
     val updateMirror = updateRepo.getMirrorPrefix()
     val autoCheck = updateRepo.isAutoCheckEnabled()
+    val savedTheme = ThemeMode.fromKey(themePrefs.getString("theme_mode", null))
     _ui.update {
       it.copy(
+        themeMode = savedTheme,
         schedule = cached,
         termStartDate = termStart,
         selectedWeek = ScheduleRepository.currentWeekNumber(termStart),
@@ -140,6 +147,12 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
 
   fun clearSnackbar() {
     _ui.update { it.copy(snackbarMessage = null) }
+  }
+
+  fun setThemeMode(mode: ThemeMode) {
+    themePrefs.edit().putString("theme_mode", mode.key).apply()
+    _ui.update { it.copy(themeMode = mode) }
+    notify("已切换为${mode.label}")
   }
 
   private fun notify(msg: String) {
