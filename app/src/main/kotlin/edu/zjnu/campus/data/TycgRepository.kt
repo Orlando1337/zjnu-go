@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -30,6 +31,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.time.LocalDate
+import java.time.ZoneId
 
 class TycgRepository(private val client: OkHttpClient) {
   private val json = Json { ignoreUnknownKeys = true }
@@ -312,7 +315,8 @@ class TycgRepository(private val client: OkHttpClient) {
         emptyList()
       }
 
-      // 2) 辅助数据源：api/court/getMyCourt（含核销入场码 court_no 与精确起止时间）
+      // 2) 辅助数据源：api/court/getMyCourt（仅含当前有效/待使用场地，带核销入场码与精确起止时间）
+      var courtQuerySucceeded = false
       val courtRecords = runCatching {
         val courtUrl = tycgBase.toHttpUrl().resolve("api/court/getMyCourt")!!.toString()
         val courtObj = executeJsonObject(
@@ -325,39 +329,23 @@ class TycgRepository(private val client: OkHttpClient) {
           },
           allowTokenRefresh = false,
         )
-        if (courtObj.int("code") == 1) parseMyCourtsPayload(courtObj) else emptyList()
+        if (courtObj.int("code") == 1) {
+          courtQuerySucceeded = true
+          parseMyCourtsPayload(courtObj)
+        } else {
+          emptyList()
+        }
       }.getOrDefault(emptyList())
 
-      if (orderRecords.isEmpty()) {
-        if (orderObj.int("code") != 1 && courtRecords.isEmpty()) {
-          throw IllegalStateException(orderObj.str("info") ?: "获取预约记录失败")
-        }
-        return@runCatching courtRecords
+      if (orderRecords.isEmpty() && orderObj.int("code") != 1 && !courtQuerySucceeded) {
+        throw IllegalStateException(orderObj.str("info") ?: "获取预约记录失败")
       }
 
-      // 若有活跃场地入场码，尝试按场馆名/场地号补充展示
-      if (courtRecords.isEmpty()) {
-        orderRecords
-      } else {
-        val remainingCourts = courtRecords.toMutableList()
-        orderRecords.map { rec ->
-          if (!rec.canCancel) return@map rec
-          val matchIdx = remainingCourts.indexOfFirst { c ->
-            (c.title.isNotBlank() && (c.title in rec.title || rec.title in c.title)) &&
-              (c.courtField.isBlank() || c.courtField in rec.courtField || rec.courtField.isBlank())
-          }
-          if (matchIdx >= 0) {
-            val matched = remainingCourts.removeAt(matchIdx)
-            rec.copy(
-              courtNo = rec.courtNo.ifBlank { matched.courtNo },
-              timeText = rec.timeText.ifBlank { matched.timeText },
-              courtField = rec.courtField.ifBlank { matched.courtField },
-            )
-          } else {
-            rec
-          }
-        }
-      }
+      filterActiveBookings(
+        orderRecords = orderRecords,
+        courtRecords = courtRecords,
+        courtQuerySucceeded = courtQuerySucceeded,
+      )
     }
   }
 
@@ -386,7 +374,9 @@ class TycgRepository(private val client: OkHttpClient) {
       if (code == 1 || (code == null && ("成功" in msg || "已取消" in msg || "已退" in msg))) {
         msg.ifBlank { if (record.orderStatus == 2) "订单已取消" else "退场申请已成功处理" }
       } else {
-        throw IllegalStateException(msg.ifBlank { "退场/取消预约失败，请检查是否已超过可退时间" })
+        throw IllegalStateException(
+          msg.ifBlank { "退场/取消预约失败${code?.let { " (code=$it)" }.orEmpty()}，请检查是否已超过可退时间" },
+        )
       }
     }
   }
@@ -427,7 +417,8 @@ class TycgRepository(private val client: OkHttpClient) {
   companion object {
     private val DIGITS_ONLY = Regex("""^\d+$""")
     private val SPORT_PREFIX_NUM = Regex("""^(?:羽毛球|乒乓球|网球|排球|篮球|场地)\s*(\d+)$""")
-    private val NON_CANCELABLE_STATUS = listOf("取消", "退款", "退场", "作废", "过期", "失效", "完成", "已使用", "已核销", "爽约")
+    // 官方 H5 个人中心「我的订单」对已支付（「已完成」/「交易完成」）订单同样展示退款按钮，交由后端校验可退时限
+    private val NON_CANCELABLE_STATUS = listOf("取消", "退款", "退场", "作废", "过期", "失效", "已使用", "已核销", "爽约")
 
     fun formatCourtNumber(seatNumber: String): String {
       val clean = seatNumber.trim()
@@ -444,13 +435,96 @@ class TycgRepository(private val client: OkHttpClient) {
       return if (orderStatus == 2) orderItemId.isNotBlank() else id.isNotBlank()
     }
 
-    fun parseMyOrdersPayload(obj: JsonObject): List<MyBookingRecord> {
-      val dataEl = obj["data"]
-      val arr = when (dataEl) {
-        is JsonArray -> dataEl
-        is JsonObject -> (dataEl["data"] as? JsonArray) ?: (dataEl["list"] as? JsonArray) ?: JsonArray(emptyList())
+    /**
+     * 仅保留当前有效/待使用预约（以及待确认订单 orderStatus == 2），过滤掉数月前的历史已支付记录：
+     * - 以 api/court/getMyCourt 为活跃基准，匹配最新一笔同场馆同场地号的订单以挂接退款 ID 与订单编号；
+     * - 若 getMyCourt 查询失败，则仅保留最近 2 天内或待确认的可退订单。
+     */
+    fun filterActiveBookings(
+      orderRecords: List<MyBookingRecord>,
+      courtRecords: List<MyBookingRecord>,
+      courtQuerySucceeded: Boolean,
+      today: LocalDate = LocalDate.now(ZoneId.of("Asia/Shanghai")),
+    ): List<MyBookingRecord> {
+      if (orderRecords.isEmpty()) return courtRecords
+
+      val usedOrderIndices = mutableSetOf<Int>()
+      val activeMerged = mutableListOf<MyBookingRecord>()
+      val sortedOrderEntries = orderRecords.withIndex().sortedByDescending { it.value.date }
+
+      for (c in courtRecords) {
+        val cNormField = if (c.courtField.isNotBlank()) formatCourtNumber(c.courtField) else ""
+        val cBaseTitle = c.title.substringBefore("（").substringBefore("(").trim()
+        val match = sortedOrderEntries.firstOrNull { (idx, rec) ->
+          if (idx in usedOrderIndices || !rec.canCancel) return@firstOrNull false
+          val rNormField = if (rec.courtField.isNotBlank()) formatCourtNumber(rec.courtField) else ""
+          val rBaseTitle = rec.title.substringBefore("（").substringBefore("(").trim()
+          val venueOrTitleMatch =
+            (c.title.isNotBlank() && (c.title in rec.title || rec.title in c.title)) ||
+              (cBaseTitle.isNotBlank() && rBaseTitle.isNotBlank() && (cBaseTitle in rBaseTitle || rBaseTitle in cBaseTitle)) ||
+              (c.venueName.isNotBlank() && rec.venueName.isNotBlank() && c.venueName == rec.venueName)
+          val fieldMatch = cNormField.isBlank() || rNormField.isBlank() || cNormField == rNormField
+          venueOrTitleMatch && fieldMatch
+        }
+        if (match != null) {
+          usedOrderIndices.add(match.index)
+          val rec = match.value
+          activeMerged.add(
+            rec.copy(
+              courtField = cNormField.ifBlank { rec.courtField },
+              timeText = c.timeText.ifBlank { rec.timeText },
+              courtNo = c.courtNo.ifBlank { rec.courtNo },
+              statusText = c.statusText.ifBlank { rec.statusText },
+            ),
+          )
+        } else {
+          activeMerged.add(c)
+        }
+      }
+
+      orderRecords.forEachIndexed { idx, rec ->
+        if (idx !in usedOrderIndices && rec.canCancel && rec.orderStatus == 2) {
+          activeMerged.add(rec)
+        }
+      }
+
+      if (!courtQuerySucceeded) {
+        val cutoff = today.minusDays(2)
+        val mergedIds = activeMerged.mapTo(mutableSetOf()) { it.id }
+        orderRecords.forEach { rec ->
+          if (rec.id in mergedIds || !rec.canCancel) return@forEach
+          val isRecent = runCatching { LocalDate.parse(rec.date.take(10)) }.getOrNull()?.let { !it.isBefore(cutoff) } == true
+          if (isRecent || rec.orderStatus == 2) {
+            activeMerged.add(rec)
+          }
+        }
+        return activeMerged.sortedByDescending { it.date }
+      }
+
+      return activeMerged
+    }
+
+    /**
+     * 兼容 uni.$u.http 拦截器解包后的 2/3 层嵌套分页结构：
+     * - { code: 1, data: [...] }
+     * - { code: 1, data: { data: [...] } }
+     * - { code: 1, data: { data: { current_page: 1, data: [...] } } }  (tycg api/Pay/getMyOrder 实测结构)
+     * - 同样兼容 list / rows 键名。
+     */
+    private fun extractRecordsArray(el: JsonElement?, depth: Int = 0): JsonArray {
+      if (el == null || depth > 4) return JsonArray(emptyList())
+      return when (el) {
+        is JsonArray -> el
+        is JsonObject -> {
+          val nested = el["data"] ?: el["list"] ?: el["rows"]
+          if (nested is JsonArray) nested else extractRecordsArray(nested, depth + 1)
+        }
         else -> JsonArray(emptyList())
       }
+    }
+
+    fun parseMyOrdersPayload(obj: JsonObject): List<MyBookingRecord> {
+      val arr = extractRecordsArray(obj["data"])
       return arr.mapNotNull { el ->
         val o = el as? JsonObject ?: return@mapNotNull null
         val orderType = (o["order_type"] as? JsonPrimitive)?.intOrNull ?: 3
@@ -462,9 +536,10 @@ class TycgRepository(private val client: OkHttpClient) {
           ?: (o["court_name"] as? JsonPrimitive)?.contentOrNull?.trim()?.ifBlank { null }
           ?: "场地预约"
         val venueName = (o["venue_name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-        val courtField = (o["court_field"] as? JsonPrimitive)?.contentOrNull?.trim()
+        val rawCourtField = (o["court_field"] as? JsonPrimitive)?.contentOrNull?.trim()
           ?.ifBlank { null }
           ?: (o["field_name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val courtField = if (rawCourtField.isNotBlank()) formatCourtNumber(rawCourtField) else ""
         val date = (o["choose_date"] as? JsonPrimitive)?.contentOrNull?.trim()
           ?.ifBlank { null }
           ?: (o["pay_complete"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
@@ -490,12 +565,7 @@ class TycgRepository(private val client: OkHttpClient) {
     }
 
     fun parseMyCourtsPayload(obj: JsonObject): List<MyBookingRecord> {
-      val dataEl = obj["data"]
-      val arr = when (dataEl) {
-        is JsonArray -> dataEl
-        is JsonObject -> (dataEl["data"] as? JsonArray) ?: JsonArray(emptyList())
-        else -> JsonArray(emptyList())
-      }
+      val arr = extractRecordsArray(obj["data"])
       return arr.mapNotNull { el ->
         val o = el as? JsonObject ?: return@mapNotNull null
         val id = (o["id"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()

@@ -537,6 +537,8 @@ class CampusCoreTest {
     assertEquals("99", Json.parseToJsonElement(body2).jsonObject["order_item_id"]!!.jsonPrimitive.content)
 
     assertFalse(TycgRepository.isStatusCancelable("已取消", 1, "1", "A"))
+    assertFalse(TycgRepository.isStatusCancelable("已退款", 1, "1", "A"))
+    assertTrue(TycgRepository.isStatusCancelable("已完成", 1, "1", "A"))
     assertTrue(TycgRepository.isStatusCancelable("已预约", 1, "1", "A"))
 
     val payload = Json.parseToJsonElement(
@@ -549,6 +551,41 @@ class CampusCoreTest {
     assertEquals(1, parsed.size)
     assertTrue(parsed[0].canCancel)
     assertEquals("7", parsed[0].id)
+
+    // 真实 tycg api/Pay/getMyOrder 3 层嵌套分页结构（uni.$u.http 拦截器解包一层后页面仍取 t.data.data）
+    val nested3 = Json.parseToJsonElement(
+      """{"code":1,"data":{"data":{"current_page":1,"data":[
+        {"id":42,"order_item_id":"XCX0001","order_type":3,"goods_name":"浙师大萧山校区热身馆（羽毛球）","venue_name":"浙江师范大学萧山校区体育馆","court_field":"羽毛球5","pay_complete":"2026-12-19 21:52:36","status_text":"已支付","order_status":1},
+        {"id":43,"order_item_id":"XCX0002","order_type":3,"goods_name":"北田羽毛球馆","court_field":"5","status_text":"已支付","order_status":1}
+      ]}}}""",
+    ).jsonObject
+    val parsedNested = TycgRepository.parseMyOrdersPayload(nested3)
+    assertEquals(2, parsedNested.size)
+    assertEquals("5号场", parsedNested[0].courtField)
+    assertEquals("5号场", parsedNested[1].courtField)
+    assertTrue(parsedNested[0].canCancel)
+    assertEquals("42", parsedNested[0].id)
+
+    // 仅保留当前有效预约（过滤数月前的历史已支付记录）并挂接最新同场馆同场地号的退款 ID
+    val ordersWithHistory = listOf(
+      MyBookingRecord(id = "101", orderItemId = "O101", title = "综合馆羽毛球馆", venueName = "体育馆", courtField = "5号场", date = "2026-06-16 16:35:28", statusText = "已支付", orderStatus = 1, canCancel = true),
+      MyBookingRecord(id = "102", orderItemId = "O102", title = "综合馆羽毛球馆", venueName = "体育馆", courtField = "5号场", date = "2026-12-19 21:52:36", statusText = "已支付", orderStatus = 1, canCancel = true),
+      MyBookingRecord(id = "103", orderItemId = "O103", title = "北田羽毛球馆", venueName = "体育馆", courtField = "3号场", date = "2026-07-02 13:09:00", statusText = "已支付", orderStatus = 1, canCancel = true),
+      MyBookingRecord(id = "104", orderItemId = "O104", title = "综合馆羽毛球馆", venueName = "体育馆", courtField = "2号场", date = "2026-12-19 21:58:00", statusText = "待确认", orderStatus = 2, canCancel = true),
+    )
+    val activeCourts = listOf(
+      MyBookingRecord(id = "C1", title = "综合馆羽毛球馆", venueName = "体育馆", courtField = "5号场", timeText = "2026-12-20 20:00 ~ 21:00", statusText = "已预约", courtNo = "MOCK_CODE_1", canCancel = false),
+    )
+    val filtered = TycgRepository.filterActiveBookings(ordersWithHistory, activeCourts, courtQuerySucceeded = true, today = LocalDate.of(2026, 12, 19))
+    assertEquals(2, filtered.size)
+    assertEquals("102", filtered[0].id)
+    assertEquals("MOCK_CODE_1", filtered[0].courtNo)
+    assertEquals("2026-12-20 20:00 ~ 21:00", filtered[0].timeText)
+    assertTrue(filtered[0].canCancel)
+    assertEquals("104", filtered[1].id)
+
+    val fallbackFiltered = TycgRepository.filterActiveBookings(ordersWithHistory, emptyList(), courtQuerySucceeded = false, today = LocalDate.of(2026, 12, 19))
+    assertEquals(listOf("104", "102"), fallbackFiltered.map { it.id })
   }
 
   @Test
