@@ -334,16 +334,16 @@ fun AccountScreen(
           value = updateMirrorInput,
           onValueChange = { updateMirrorInput = it },
           label = { Text("镜像加速前缀（可选，留空直连）") },
-          placeholder = { Text("https://ghfast.top/") },
+          placeholder = { Text("https://gh-proxy.com/") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           FilterChip(
-            selected = updateMirrorInput.trim().startsWith("https://ghfast.top"),
-            onClick = { updateMirrorInput = "https://ghfast.top/" },
-            label = { Text("ghfast.top 加速") },
+            selected = updateMirrorInput.trim().startsWith("https://gh-proxy.com"),
+            onClick = { updateMirrorInput = "https://gh-proxy.com/" },
+            label = { Text("gh-proxy.com 加速") },
           )
           FilterChip(
             selected = updateMirrorInput.trim().isEmpty(),

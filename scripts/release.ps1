@@ -10,7 +10,7 @@
 #>
 param(
     [string]$Repo = "",
-    [string]$Mirror = "https://ghfast.top/",
+    [string]$Mirror = "https://gh-proxy.com/",
     [string]$VersionName = "",
     [switch]$Bump,
     [string]$Notes = "常规更新与问题修复",
