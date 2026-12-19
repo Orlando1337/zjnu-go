@@ -21,6 +21,7 @@ import edu.zjnu.campus.data.model.OrderPreview
 import edu.zjnu.campus.data.model.ScheduleSnapshot
 import edu.zjnu.campus.data.model.SelectedBookingCell
 import edu.zjnu.campus.data.model.SemesterOption
+import edu.zjnu.campus.data.model.SessionCheckState
 import edu.zjnu.campus.data.model.UpdateCheckResult
 import edu.zjnu.campus.data.model.UpdateDownloadState
 import edu.zjnu.campus.data.model.VenueDate
@@ -40,7 +41,6 @@ enum class AppTab(val label: String) {
   SCHEDULE("课表"),
   GRADES("成绩"),
   VENUES("场馆"),
-  ORDERS("预约"),
   ACCOUNT("账号"),
 }
 
@@ -76,7 +76,8 @@ data class CampusUiState(
   val loadingGradeDetailId: String? = null,
   val gradeDetailError: String? = null,
 
-  // 场馆状态
+  // 场馆与预约状态（合并至「场馆」页）
+  val showMyBookingsTab: Boolean = false,
   val venues: List<VenueInfo> = emptyList(),
   val selectedVenue: VenueInfo? = null,
   val venueDates: List<VenueDate> = emptyList(),
@@ -86,10 +87,9 @@ data class CampusUiState(
   val selectedCells: List<SelectedBookingCell> = emptyList(),
   val orderPreview: OrderPreview? = null,
   val isSubmittingOrder: Boolean = false,
-
-  // 我的预约状态
   val myBookings: List<MyBookingRecord> = emptyList(),
   val isLoadingOrders: Boolean = false,
+  val isCancelingOrder: Boolean = false,
 
   // 云更新状态
   val currentVersionCode: Int = 0,
@@ -119,6 +119,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
   private var updateDownloadJob: Job? = null
 
   init {
+    val hasSavedSession = container.cookieJar.hasAnyCookies()
     val cached = scheduleRepo.loadCachedSnapshot()
     val cachedGrades = gradeRepo.loadCachedSnapshot()
     val termStart = cached?.termStartDate ?: scheduleRepo.getSavedTermStartDate()
@@ -131,6 +132,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
     val savedTheme = ThemeMode.fromKey(themePrefs.getString("theme_mode", null))
     _ui.update {
       it.copy(
+        isLoggedIn = hasSavedSession,
         themeMode = savedTheme,
         schedule = cached,
         grades = cachedGrades,
@@ -158,9 +160,21 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
     _ui.update { it.copy(currentTab = tab) }
     when (tab) {
       AppTab.GRADES -> if (_ui.value.grades == null && _ui.value.isLoggedIn && !_ui.value.isSyncingGrades) syncGrades()
-      AppTab.VENUES -> if (_ui.value.venues.isEmpty() && _ui.value.isLoggedIn) loadVenues()
-      AppTab.ORDERS -> if (_ui.value.isLoggedIn) loadMyBookings()
+      AppTab.VENUES -> if (_ui.value.isLoggedIn) {
+        if (_ui.value.showMyBookingsTab) loadMyBookings()
+        else if (_ui.value.venues.isEmpty()) loadVenues()
+      }
       else -> Unit
+    }
+  }
+
+  fun setVenuesSubTab(showBookings: Boolean) {
+    _ui.update { it.copy(showMyBookingsTab = showBookings) }
+    if (!_ui.value.isLoggedIn) return
+    if (showBookings) {
+      loadMyBookings()
+    } else if (_ui.value.venues.isEmpty()) {
+      loadVenues()
     }
   }
 
@@ -183,13 +197,33 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
   fun checkSessionSilently(showToast: Boolean = false) {
     viewModelScope.launch {
       _ui.update { it.copy(isAuthLoading = true, authError = null) }
-      val valid = authRepo.checkSessionValid()
-      _ui.update { it.copy(isLoggedIn = valid, isAuthLoading = false) }
-      if (showToast) {
-        notify(if (valid) "当前 WebVPN 会话有效" else "未登录或会话已过期，请重新登录")
-      }
-      if (valid && _ui.value.schedule == null) {
-        syncSchedule()
+      when (authRepo.checkSessionState()) {
+        SessionCheckState.VALID -> {
+          _ui.update { it.copy(isLoggedIn = true, isAuthLoading = false) }
+          if (showToast) notify("当前账号登录状态正常")
+          if (_ui.value.schedule == null) syncSchedule()
+        }
+        SessionCheckState.EXPIRED -> {
+          val hadSession = _ui.value.isLoggedIn
+          _ui.update {
+            it.copy(
+              isLoggedIn = false,
+              isAuthLoading = false,
+              venues = emptyList(),
+              daySchedule = null,
+              selectedCells = emptyList(),
+              myBookings = emptyList(),
+            )
+          }
+          if (showToast || hadSession) {
+            notify("登录状态已过期，请重新登录")
+          }
+        }
+        SessionCheckState.NETWORK_ERROR -> {
+          val hasCookies = container.cookieJar.hasAnyCookies()
+          _ui.update { it.copy(isLoggedIn = hasCookies, isAuthLoading = false) }
+          if (showToast) notify("网络异常，暂无法校验登录状态")
+        }
       }
     }
   }
@@ -429,10 +463,11 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
               gradeDetailsById = emptyMap(),
             )
           }
-          val msg = if (snap.items.isEmpty()) {
+          val active = snap.items.count { !it.isOverridden }
+          val msg = if (active == 0) {
             "教务系统暂未返回已发布成绩记录"
           } else {
-            "成绩同步完成，共 ${snap.items.size} 门课程记录"
+            "成绩同步完成，共 $active 门有效课程"
           }
           notify(msg)
         },
@@ -598,6 +633,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
           _ui.update { it.copy(isSubmittingOrder = false, orderPreview = null, selectedCells = emptyList()) }
           notify(msg)
           refreshCurrentVenue()
+          loadMyBookings()
         },
         onFailure = { e ->
           _ui.update { it.copy(isSubmittingOrder = false) }
@@ -607,7 +643,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  // ==================== 我的预约 ====================
+  // ==================== 我的预约与退场地 ====================
 
   fun loadMyBookings() {
     viewModelScope.launch {
@@ -619,6 +655,28 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
         onFailure = { e ->
           _ui.update { it.copy(isLoadingOrders = false) }
           notify("获取预约记录失败：${e.message}")
+        },
+      )
+    }
+  }
+
+  fun cancelBooking(record: MyBookingRecord, onSuccessDismiss: () -> Unit) {
+    if (_ui.value.isCancelingOrder) return
+    viewModelScope.launch {
+      _ui.update { it.copy(isCancelingOrder = true) }
+      tycgRepo.cancelBooking(record).fold(
+        onSuccess = { msg ->
+          _ui.update { it.copy(isCancelingOrder = false) }
+          onSuccessDismiss()
+          notify(msg)
+          loadMyBookings()
+          if (_ui.value.selectedVenue != null && _ui.value.selectedDate != null) {
+            refreshCurrentVenue()
+          }
+        },
+        onFailure = { e ->
+          _ui.update { it.copy(isCancelingOrder = false) }
+          notify("退场失败：${e.message}")
         },
       )
     }

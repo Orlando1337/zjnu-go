@@ -293,34 +293,100 @@ class TycgRepository(private val client: OkHttpClient) {
   suspend fun getMyBookings(): Result<List<MyBookingRecord>> = withContext(Dispatchers.IO) {
     runCatching {
       val token = ensureToken()
-      val url = tycgBase.toHttpUrl().resolve("api/court/getMyCourt")!!.toString()
+
+      // 1) 主数据源：官方 H5 订单列表 api/Pay/getMyOrder（含 id、order_item_id、court_field、status_text 与可退场状态）
+      val orderUrl = tycgBase.toHttpUrl().resolve("api/Pay/getMyOrder")!!.toString()
+      val orderObj = executeJsonObject(
+        requestBuilder = { tk ->
+          Request.Builder()
+            .url(orderUrl)
+            .applyHeaders(authHeaders(tk.ifBlank { token }))
+            .post("""{"page":1,"limit":30,"orderStatus":"all"}""".toRequestBody(jsonMediaType))
+            .build()
+        },
+        allowTokenRefresh = true,
+      )
+      val orderRecords = if (orderObj.int("code") == 1) {
+        parseMyOrdersPayload(orderObj)
+      } else {
+        emptyList()
+      }
+
+      // 2) 辅助数据源：api/court/getMyCourt（含核销入场码 court_no 与精确起止时间）
+      val courtRecords = runCatching {
+        val courtUrl = tycgBase.toHttpUrl().resolve("api/court/getMyCourt")!!.toString()
+        val courtObj = executeJsonObject(
+          requestBuilder = { tk ->
+            Request.Builder()
+              .url(courtUrl)
+              .applyHeaders(authHeaders(tk.ifBlank { token }))
+              .post("""{"page":1,"limit":20}""".toRequestBody(jsonMediaType))
+              .build()
+          },
+          allowTokenRefresh = false,
+        )
+        if (courtObj.int("code") == 1) parseMyCourtsPayload(courtObj) else emptyList()
+      }.getOrDefault(emptyList())
+
+      if (orderRecords.isEmpty()) {
+        if (orderObj.int("code") != 1 && courtRecords.isEmpty()) {
+          throw IllegalStateException(orderObj.str("info") ?: "获取预约记录失败")
+        }
+        return@runCatching courtRecords
+      }
+
+      // 若有活跃场地入场码，尝试按场馆名/场地号补充展示
+      if (courtRecords.isEmpty()) {
+        orderRecords
+      } else {
+        val remainingCourts = courtRecords.toMutableList()
+        orderRecords.map { rec ->
+          if (!rec.canCancel) return@map rec
+          val matchIdx = remainingCourts.indexOfFirst { c ->
+            (c.title.isNotBlank() && (c.title in rec.title || rec.title in c.title)) &&
+              (c.courtField.isBlank() || c.courtField in rec.courtField || rec.courtField.isBlank())
+          }
+          if (matchIdx >= 0) {
+            val matched = remainingCourts.removeAt(matchIdx)
+            rec.copy(
+              courtNo = rec.courtNo.ifBlank { matched.courtNo },
+              timeText = rec.timeText.ifBlank { matched.timeText },
+              courtField = rec.courtField.ifBlank { matched.courtField },
+            )
+          } else {
+            rec
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * 退场地 / 取消预约（严格对应官方 H5 pages-mine-order 的两个接口）：
+   * - 待确认/待支付订单 (orderStatus == 2)：POST api/court/cancelOrder { order_id: order_item_id }
+   * - 已预约/已生效订单：POST api/pay/moniRefund { app_id, project_id, open_id, order_item_id: id, refund_reason }
+   */
+  suspend fun cancelBooking(record: MyBookingRecord): Result<String> = withContext(Dispatchers.IO) {
+    runCatching {
+      val token = ensureToken()
+      val (endpoint, payload) = buildCancelBookingRequest(record)
+      val url = tycgBase.toHttpUrl().resolve(endpoint)!!.toString()
       val obj = executeJsonObject(
         requestBuilder = { tk ->
           Request.Builder()
             .url(url)
             .applyHeaders(authHeaders(tk.ifBlank { token }))
-            .post("""{"page":1,"limit":20}""".toRequestBody(jsonMediaType))
+            .post(payload.toRequestBody(jsonMediaType))
             .build()
         },
         allowTokenRefresh = true,
       )
-      if (obj.int("code") != 1) {
-        throw IllegalStateException(obj.str("info") ?: "获取预约记录失败")
-      }
-      val dataEl = obj["data"]
-      val arr = when (dataEl) {
-        is JsonArray -> dataEl
-        is JsonObject -> dataEl["data"] as? JsonArray ?: JsonArray(emptyList())
-        else -> JsonArray(emptyList())
-      }
-      arr.mapNotNull { el ->
-        val o = el as? JsonObject ?: return@mapNotNull null
-        MyBookingRecord(
-          title = o.str("court_name") ?: o.str("goods_name") ?: o.str("title") ?: "场地预约",
-          date = o.str("choose_date") ?: o.str("date") ?: "",
-          timeText = o.str("time_text") ?: o.str("time") ?: "",
-          statusText = o.str("status_text") ?: o.str("status") ?: "",
-        )
+      val code = obj.int("code")
+      val msg = obj.str("msg").orEmpty().ifBlank { obj.str("info").orEmpty() }
+      if (code == 1 || (code == null && ("成功" in msg || "已取消" in msg || "已退" in msg))) {
+        msg.ifBlank { if (record.orderStatus == 2) "订单已取消" else "退场申请已成功处理" }
+      } else {
+        throw IllegalStateException(msg.ifBlank { "退场/取消预约失败，请检查是否已超过可退时间" })
       }
     }
   }
@@ -359,6 +425,123 @@ class TycgRepository(private val client: OkHttpClient) {
   ): OrderPreview = buildCreateOrderPreview(tycgBase, selected, maxCourts, maxSlotsPerCourt, payWay)
 
   companion object {
+    private val DIGITS_ONLY = Regex("""^\d+$""")
+    private val SPORT_PREFIX_NUM = Regex("""^(?:羽毛球|乒乓球|网球|排球|篮球|场地)\s*(\d+)$""")
+    private val NON_CANCELABLE_STATUS = listOf("取消", "退款", "退场", "作废", "过期", "失效", "完成", "已使用", "已核销", "爽约")
+
+    fun formatCourtNumber(seatNumber: String): String {
+      val clean = seatNumber.trim()
+      if (clean.isEmpty()) return "场地"
+      if (DIGITS_ONLY.matches(clean)) return "${clean}号场"
+      if (clean.endsWith("号场地")) return clean.removeSuffix("地")
+      SPORT_PREFIX_NUM.matchEntire(clean)?.let { return "${it.groupValues[1]}号场" }
+      return clean
+    }
+
+    fun isStatusCancelable(statusText: String, orderStatus: Int, id: String, orderItemId: String): Boolean {
+      if (id.isBlank() && orderItemId.isBlank()) return false
+      if (NON_CANCELABLE_STATUS.any { it in statusText }) return false
+      return if (orderStatus == 2) orderItemId.isNotBlank() else id.isNotBlank()
+    }
+
+    fun parseMyOrdersPayload(obj: JsonObject): List<MyBookingRecord> {
+      val dataEl = obj["data"]
+      val arr = when (dataEl) {
+        is JsonArray -> dataEl
+        is JsonObject -> (dataEl["data"] as? JsonArray) ?: (dataEl["list"] as? JsonArray) ?: JsonArray(emptyList())
+        else -> JsonArray(emptyList())
+      }
+      return arr.mapNotNull { el ->
+        val o = el as? JsonObject ?: return@mapNotNull null
+        val orderType = (o["order_type"] as? JsonPrimitive)?.intOrNull ?: 3
+        if (orderType != 3) return@mapNotNull null
+        val id = (o["id"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val orderItemId = (o["order_item_id"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val title = (o["goods_name"] as? JsonPrimitive)?.contentOrNull?.trim()
+          ?.ifBlank { null }
+          ?: (o["court_name"] as? JsonPrimitive)?.contentOrNull?.trim()?.ifBlank { null }
+          ?: "场地预约"
+        val venueName = (o["venue_name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val courtField = (o["court_field"] as? JsonPrimitive)?.contentOrNull?.trim()
+          ?.ifBlank { null }
+          ?: (o["field_name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val date = (o["choose_date"] as? JsonPrimitive)?.contentOrNull?.trim()
+          ?.ifBlank { null }
+          ?: (o["pay_complete"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val timeText = (o["time_text"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val statusText = (o["status_text"] as? JsonPrimitive)?.contentOrNull?.trim()
+          ?.ifBlank { null }
+          ?: (o["status"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val orderStatus = (o["order_status"] as? JsonPrimitive)?.intOrNull ?: -1
+        MyBookingRecord(
+          id = id,
+          orderItemId = orderItemId,
+          title = title,
+          venueName = venueName,
+          courtField = courtField,
+          date = date,
+          timeText = timeText,
+          statusText = statusText,
+          orderStatus = orderStatus,
+          orderType = orderType,
+          canCancel = isStatusCancelable(statusText, orderStatus, id, orderItemId),
+        )
+      }
+    }
+
+    fun parseMyCourtsPayload(obj: JsonObject): List<MyBookingRecord> {
+      val dataEl = obj["data"]
+      val arr = when (dataEl) {
+        is JsonArray -> dataEl
+        is JsonObject -> (dataEl["data"] as? JsonArray) ?: JsonArray(emptyList())
+        else -> JsonArray(emptyList())
+      }
+      return arr.mapNotNull { el ->
+        val o = el as? JsonObject ?: return@mapNotNull null
+        val id = (o["id"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val title = (o["court_name"] as? JsonPrimitive)?.contentOrNull?.trim()
+          ?.ifBlank { null }
+          ?: (o["goods_name"] as? JsonPrimitive)?.contentOrNull?.trim()?.ifBlank { null }
+          ?: "场地预约"
+        val venueName = (o["venue_name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val fieldName = (o["field_name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val start = (o["start_time"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val end = (o["end_time"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val range = if (start.isNotBlank() && end.isNotBlank()) "$start ~ $end" else start.ifBlank { end }
+        val courtNo = (o["court_no"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val statusText = (o["status_text"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty().ifBlank { "已预约" }
+        MyBookingRecord(
+          id = id,
+          title = title,
+          venueName = venueName,
+          courtField = if (fieldName.isNotBlank()) formatCourtNumber(fieldName) else "",
+          timeText = range,
+          statusText = statusText,
+          courtNo = courtNo,
+          canCancel = false,
+        )
+      }
+    }
+
+    fun buildCancelBookingRequest(record: MyBookingRecord): Pair<String, String> {
+      return if (record.orderStatus == 2 && record.orderItemId.isNotBlank()) {
+        val body = buildJsonObject {
+          put("order_id", JsonPrimitive(record.orderItemId))
+        }
+        "api/court/cancelOrder" to Json.encodeToString(JsonObject.serializer(), body)
+      } else {
+        require(record.id.isNotBlank()) { "缺少订单 ID，无法发起退场" }
+        val body = buildJsonObject {
+          put("app_id", JsonPrimitive("11111"))
+          put("project_id", JsonPrimitive("10072"))
+          put("open_id", JsonPrimitive("22222"))
+          put("order_item_id", JsonPrimitive(record.id))
+          put("refund_reason", JsonPrimitive("11"))
+        }
+        "api/pay/moniRefund" to Json.encodeToString(JsonObject.serializer(), body)
+      }
+    }
+
     fun extractTokenFromFragment(fragment: String): String? {
       val query = fragment.substringAfter("?", "")
       if (query.isEmpty()) return null

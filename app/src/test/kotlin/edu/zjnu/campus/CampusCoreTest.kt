@@ -15,6 +15,8 @@ import edu.zjnu.campus.data.UpdateRepository
 import edu.zjnu.campus.data.model.CloudReleaseInfo
 import edu.zjnu.campus.data.model.FreeCourtCell
 import edu.zjnu.campus.data.model.GradeCourseFilter
+import edu.zjnu.campus.data.model.GradeItem
+import edu.zjnu.campus.data.model.MyBookingRecord
 import java.io.File
 import edu.zjnu.campus.data.model.ScheduleSnapshot
 import edu.zjnu.campus.data.model.SelectedBookingCell
@@ -450,5 +452,96 @@ class CampusCoreTest {
     assertEquals("平时", parsedJson[0].name)
     assertEquals("30%", parsedJson[0].ratio)
     assertEquals("95", parsedJson[0].score)
+  }
+
+  private fun grade(
+    name: String,
+    code: String,
+    xnm: String,
+    xqm: String,
+    score: String,
+    gpa: Double?,
+    credits: Double = 3.0,
+    exam: String = "正常考试",
+  ) = GradeItem(
+    id = "${code}_${xnm}_${xqm}_$exam",
+    courseCode = code,
+    courseName = name,
+    xnm = xnm,
+    xqm = xqm,
+    semesterLabel = ScheduleRepository.formatSemesterLabel(xnm, xqm),
+    scoreText = score,
+    numericScore = score.toDoubleOrNull(),
+    gpa = gpa,
+    credits = credits,
+    courseNature = "专业必修课",
+    examNature = exam,
+  )
+
+  @Test
+  fun testRetakeAndMakeupOverrideFailedGrade() {
+    val failed = grade("高等数学A", "MATH101", "2024", "3", "52", 0.0, credits = 4.0)
+    val makeup = grade("高等数学A", "MATH101", "2024", "3", "65", 1.5, credits = 4.0, exam = "补考")
+    // 多学期正常修读的同名课程不应被合并
+    val policy1 = grade("形势与政策", "POL001", "2024", "3", "90", 4.0, credits = 0.5)
+    val policy2 = grade("形势与政策", "POL001", "2024", "12", "88", 3.5, credits = 0.5)
+    val other = grade("大学英语", "ENG101", "2024", "3", "85", 3.5, credits = 2.0)
+
+    val resolved = GradeRepository.applyRetakeOverrides(listOf(failed, makeup, policy1, policy2, other))
+    val failedResolved = resolved.first { it.examNature == "正常考试" && it.courseCode == "MATH101" }
+    val makeupResolved = resolved.first { it.examNature == "补考" }
+    assertTrue(failedResolved.isOverridden)
+    assertFalse(makeupResolved.isOverridden)
+    assertEquals("52", makeupResolved.coveredOriginalScore)
+    assertTrue(resolved.filter { it.courseCode == "POL001" }.none { it.isOverridden })
+
+    val visible = GradeRepository.filterGrades(resolved, null, GradeCourseFilter.ALL)
+    assertEquals(4, visible.size)
+    assertTrue(visible.none { it.scoreText == "52" })
+
+    val summary = GradeRepository.computeSummary(resolved)
+    assertEquals(0, summary.failedCount)
+    assertEquals(4, summary.courseCount)
+    assertEquals(7.0, summary.earnedCredits, 1e-6) // 4 + 0.5 + 0.5 + 2
+    val expected = (4.0 * 1.5 + 0.5 * 4.0 + 0.5 * 3.5 + 2.0 * 3.5) / 7.0
+    assertEquals(expected, summary.weightedGpa!!, 1e-6)
+
+    // 重修仍未通过：只计一次挂科
+    val fail1 = grade("线性代数", "MATH201", "2024", "3", "40", 0.0)
+    val fail2 = grade("线性代数", "MATH201", "2025", "3", "55", 0.0, exam = "重修")
+    val s2 = GradeRepository.computeSummary(GradeRepository.applyRetakeOverrides(listOf(fail1, fail2)))
+    assertEquals(1, s2.failedCount)
+    assertEquals(1, s2.courseCount)
+  }
+
+  @Test
+  fun testCourtNumberAndCancelBookingRequest() {
+    assertEquals("3号场", TycgRepository.formatCourtNumber("3"))
+    assertEquals("11号场", TycgRepository.formatCourtNumber("11号场地"))
+    assertEquals("5号场", TycgRepository.formatCourtNumber("羽毛球5"))
+
+    val pending = MyBookingRecord(id = "88", orderItemId = "ORD123", title = "综合馆羽毛球馆", orderStatus = 2, canCancel = true)
+    val (ep1, body1) = TycgRepository.buildCancelBookingRequest(pending)
+    assertEquals("api/court/cancelOrder", ep1)
+    assertEquals("ORD123", Json.parseToJsonElement(body1).jsonObject["order_id"]!!.jsonPrimitive.content)
+
+    val paid = MyBookingRecord(id = "99", orderItemId = "ORD456", title = "北田羽毛球馆", orderStatus = 1, canCancel = true)
+    val (ep2, body2) = TycgRepository.buildCancelBookingRequest(paid)
+    assertEquals("api/pay/moniRefund", ep2)
+    assertEquals("99", Json.parseToJsonElement(body2).jsonObject["order_item_id"]!!.jsonPrimitive.content)
+
+    assertFalse(TycgRepository.isStatusCancelable("已取消", 1, "1", "A"))
+    assertTrue(TycgRepository.isStatusCancelable("已预约", 1, "1", "A"))
+
+    val payload = Json.parseToJsonElement(
+      """{"code":1,"data":{"data":[
+        {"id":7,"order_item_id":"X1","order_type":3,"goods_name":"北田羽毛球馆","court_field":"2026-12-20 08:00-09:00 3号场","status_text":"已预约","order_status":1},
+        {"id":8,"order_item_id":"X2","order_type":2,"goods_name":"次卡"}
+      ]}}""",
+    ).jsonObject
+    val parsed = TycgRepository.parseMyOrdersPayload(payload)
+    assertEquals(1, parsed.size)
+    assertTrue(parsed[0].canCancel)
+    assertEquals("7", parsed[0].id)
   }
 }

@@ -295,6 +295,7 @@ fun FluidPillChip(
   modifier: Modifier = Modifier,
   enabled: Boolean = true,
   accentStyle: Boolean = false,
+  leadingIcon: ImageVector? = null,
 ) {
   val p = CampusTheme.palette
   val shape = RoundedCornerShape(12.dp)
@@ -308,15 +309,29 @@ fun FluidPillChip(
     selected -> p.accentOn
     else -> p.ink2
   }
-  Box(
+  val iconTint = when {
+    selected && accentStyle -> p.accentInk
+    selected -> p.accentOn
+    else -> p.accentInk
+  }
+  Row(
     modifier = modifier
       .clip(shape)
       .background(bg)
       .then(if (!selected) Modifier.border(0.5.dp, p.hairline, shape) else Modifier)
       .fluidClickable(enabled = enabled, haptic = true, onClick = onClick)
-      .padding(horizontal = 13.dp, vertical = 8.dp),
-    contentAlignment = Alignment.Center,
+      .padding(horizontal = if (leadingIcon != null) 11.dp else 13.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
   ) {
+    if (leadingIcon != null) {
+      Icon(
+        imageVector = leadingIcon,
+        contentDescription = null,
+        modifier = Modifier.size(15.dp),
+        tint = iconTint,
+      )
+    }
     Text(
       text = label,
       style = MaterialTheme.typography.labelLarge,

@@ -8,6 +8,7 @@ import edu.zjnu.campus.core.Redactor
 import edu.zjnu.campus.data.model.LoginOutcome
 import edu.zjnu.campus.data.model.MfaChallenge
 import edu.zjnu.campus.data.model.MfaMethod
+import edu.zjnu.campus.data.model.SessionCheckState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -30,13 +31,21 @@ class AuthRepository(
 ) {
   private val json = Json { ignoreUnknownKeys = true }
 
-  suspend fun checkSessionValid(): Boolean = withContext(Dispatchers.IO) {
-    if (!cookieJar.hasAnyCookies()) return@withContext false
+  suspend fun checkSessionState(): SessionCheckState = withContext(Dispatchers.IO) {
+    if (!cookieJar.hasAnyCookies()) return@withContext SessionCheckState.EXPIRED
     runCatching {
       val res = CampusHttp.followGetRedirects(client, "${CampusConstants.WEBVPN_ORIGIN}/")
-      isPortalPage(res.finalUrl, res.statusCode, res.body)
-    }.getOrDefault(false)
+      if (isPortalPage(res.finalUrl, res.statusCode, res.body)) {
+        SessionCheckState.VALID
+      } else {
+        SessionCheckState.EXPIRED
+      }
+    }.getOrElse {
+      SessionCheckState.NETWORK_ERROR
+    }
   }
+
+  suspend fun checkSessionValid(): Boolean = checkSessionState() == SessionCheckState.VALID
 
   fun clearSession(resetDeviceBfp: Boolean = false) {
     cookieJar.clearSessionCookies()

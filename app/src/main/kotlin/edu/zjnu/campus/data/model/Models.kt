@@ -27,6 +27,12 @@ sealed interface LoginOutcome {
   data class Failed(val message: String) : LoginOutcome
 }
 
+enum class SessionCheckState {
+  VALID,
+  EXPIRED,
+  NETWORK_ERROR,
+}
+
 // ==================== 课表模型 ====================
 
 @Serializable
@@ -97,6 +103,8 @@ data class GradeItem(
   val isDegreeCourse: Boolean = false,
   val isInvalid: Boolean = false,
   val remark: String = "",
+  val isOverridden: Boolean = false,
+  val coveredOriginalScore: String = "",
 )
 
 @Serializable
@@ -188,10 +196,18 @@ data class OrderPreview(
 )
 
 data class MyBookingRecord(
+  val id: String = "",
+  val orderItemId: String = "",
   val title: String,
-  val date: String,
-  val timeText: String,
-  val statusText: String,
+  val venueName: String = "",
+  val courtField: String = "",
+  val date: String = "",
+  val timeText: String = "",
+  val statusText: String = "",
+  val orderStatus: Int = -1,
+  val orderType: Int = 3,
+  val courtNo: String = "",
+  val canCancel: Boolean = false,
 )
 
 // ==================== 云更新模型 ====================

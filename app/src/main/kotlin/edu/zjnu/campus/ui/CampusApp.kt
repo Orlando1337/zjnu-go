@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.SportsTennis
@@ -49,7 +48,7 @@ import edu.zjnu.campus.ui.components.FluidSecondaryButton
 import edu.zjnu.campus.ui.components.SonnerToast
 import edu.zjnu.campus.ui.screens.AccountScreen
 import edu.zjnu.campus.ui.screens.GradesScreen
-import edu.zjnu.campus.ui.screens.OrdersScreen
+import edu.zjnu.campus.ui.screens.LoginScreen
 import edu.zjnu.campus.ui.screens.ScheduleScreen
 import edu.zjnu.campus.ui.screens.VenuesScreen
 import edu.zjnu.campus.ui.theme.CampusTheme
@@ -72,29 +71,32 @@ fun CampusApp(vm: CampusViewModel = viewModel()) {
       BottomTabSpec(AppTab.SCHEDULE.label, Icons.Default.CalendarMonth),
       BottomTabSpec(AppTab.GRADES.label, Icons.Default.School),
       BottomTabSpec(AppTab.VENUES.label, Icons.Default.SportsTennis),
-      BottomTabSpec(AppTab.ORDERS.label, Icons.Default.ConfirmationNumber),
       BottomTabSpec(AppTab.ACCOUNT.label, Icons.Default.Person),
     )
   }
 
   Box(modifier = Modifier.fillMaxSize().background(p.bg)) {
-    Column(modifier = Modifier.fillMaxSize()) {
-      // 主内容区（同级 Tab 瞬切，遵循 Emil 高频零滑动规则）
-      Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-        when (ui.currentTab) {
-          AppTab.SCHEDULE -> ScheduleScreen(ui = ui, vm = vm)
-          AppTab.GRADES -> GradesScreen(ui = ui, vm = vm)
-          AppTab.VENUES -> VenuesScreen(ui = ui, vm = vm)
-          AppTab.ORDERS -> OrdersScreen(ui = ui, vm = vm)
-          AppTab.ACCOUNT -> AccountScreen(ui = ui, vm = vm)
+    if (!ui.isLoggedIn) {
+      // 未登录时进入全屏统一身份认证登录门禁，登录成功后进入主界面
+      LoginScreen(ui = ui, vm = vm)
+    } else {
+      Column(modifier = Modifier.fillMaxSize()) {
+        // 主内容区（同级 Tab 瞬切，遵循 Emil 高频零滑动规则）
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+          when (ui.currentTab) {
+            AppTab.SCHEDULE -> ScheduleScreen(ui = ui, vm = vm)
+            AppTab.GRADES -> GradesScreen(ui = ui, vm = vm)
+            AppTab.VENUES -> VenuesScreen(ui = ui, vm = vm)
+            AppTab.ACCOUNT -> AccountScreen(ui = ui, vm = vm)
+          }
         }
-      }
 
-      FluidBottomNav(
-        tabs = tabSpecs,
-        selectedIndex = AppTab.entries.indexOf(ui.currentTab).coerceAtLeast(0),
-        onSelect = { idx -> vm.selectTab(AppTab.entries[idx]) },
-      )
+        FluidBottomNav(
+          tabs = tabSpecs,
+          selectedIndex = AppTab.entries.indexOf(ui.currentTab).coerceAtLeast(0),
+          onSelect = { idx -> vm.selectTab(AppTab.entries[idx]) },
+        )
+      }
     }
 
     // Sonner 风格悬浮轻提示（位于底部导航栏上方，带安全边距）
@@ -103,7 +105,7 @@ fun CampusApp(vm: CampusViewModel = viewModel()) {
       modifier = Modifier
         .align(Alignment.BottomCenter)
         .navigationBarsPadding()
-        .padding(bottom = 72.dp),
+        .padding(bottom = if (ui.isLoggedIn) 72.dp else 20.dp),
     )
   }
 

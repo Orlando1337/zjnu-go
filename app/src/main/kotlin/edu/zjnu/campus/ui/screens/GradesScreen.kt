@@ -79,7 +79,16 @@ fun GradesScreen(
 ) {
   val p = CampusTheme.palette
   val snapshot = ui.grades
-  val allItems = snapshot?.items.orEmpty()
+  val allItems = remember(snapshot) {
+    val raw = snapshot?.items.orEmpty()
+    if (raw.none { it.isOverridden || it.coveredOriginalScore.isNotBlank() }) {
+      GradeRepository.applyRetakeOverrides(raw)
+    } else {
+      raw
+    }
+  }
+  val activeCount = remember(allItems) { allItems.count { !it.isOverridden } }
+  val overriddenCount = remember(allItems) { allItems.count { it.isOverridden } }
 
   var selectedGrade by remember { mutableStateOf<GradeItem?>(null) }
   var showSemesterSheet by remember { mutableStateOf(false) }
@@ -98,11 +107,11 @@ fun GradesScreen(
     else semesterEntries.firstOrNull { it.first == ui.selectedGradeSemesterKey }?.third ?: "所选学期"
   }
 
-  val kickerText = remember(snapshot, semesterEntries.size, ui.selectedGradeSemesterKey, currentSemesterLabel) {
+  val kickerText = remember(snapshot, semesterEntries.size, ui.selectedGradeSemesterKey, currentSemesterLabel, activeCount) {
     when {
       snapshot == null -> "浙江师范大学正方教务"
       ui.selectedGradeSemesterKey != null -> currentSemesterLabel
-      semesterEntries.isNotEmpty() -> "正方教务 · ${semesterEntries.size} 个学期 · ${snapshot.items.size} 门记录"
+      semesterEntries.isNotEmpty() -> "正方教务 · ${semesterEntries.size} 个学期 · $activeCount 门课程"
       else -> "浙江师范大学正方教务"
     }
   }
@@ -296,8 +305,9 @@ fun GradesScreen(
 
         // 4. 底部同步注脚
         item(key = "footer") {
+          val overrideNote = if (overriddenCount > 0) " · 已自动覆盖 $overriddenCount 条挂科原记录" else ""
           Text(
-            text = "上次同步 $syncTime · 绩点按 5.0 制加权统计，最终以教务系统官方成绩单为准",
+            text = "上次同步 $syncTime$overrideNote · 绩点按 5.0 制统计，以教务官方为准",
             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
             color = p.muted,
             textAlign = TextAlign.Center,
@@ -633,6 +643,13 @@ private fun GradeRow(
         )
         if (item.isInvalid) {
           TinyStatusBadge(text = "作废", danger = false)
+        } else if (item.coveredOriginalScore.isNotBlank()) {
+          val coverTag = when {
+            "重修" in item.examNature -> "重修覆盖"
+            "补考" in item.examNature -> "补考覆盖"
+            else -> "成绩覆盖"
+          }
+          TinyStatusBadge(text = coverTag, danger = isFail)
         } else if (showExamTag) {
           TinyStatusBadge(text = item.examNature, danger = isFail)
         }
@@ -716,6 +733,9 @@ private fun GradeDetailSheetContent(
       if (numText != item.scoreText) add("百分制折算" to numText)
     }
     item.creditGpa?.let { add("学分绩点" to formatTwoDecimals(it)) }
+    if (item.coveredOriginalScore.isNotBlank()) {
+      add("已覆盖原成绩" to "${item.coveredOriginalScore}（不计入绩点）")
+    }
     if (item.courseNature.isNotBlank()) add("课程性质" to item.courseNature)
     if (item.courseCategory.isNotBlank()) add("课程类别" to item.courseCategory)
     if (item.examNature.isNotBlank()) add("考试性质" to item.examNature)

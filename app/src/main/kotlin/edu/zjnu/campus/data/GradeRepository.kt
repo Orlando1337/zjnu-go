@@ -419,12 +419,72 @@ class GradeRepository(
           unique.add(item)
         }
       }
-      return unique.sortedWith(
+      val resolved = applyRetakeOverrides(unique)
+      return resolved.sortedWith(
         compareByDescending<GradeItem> { it.xnm.toIntOrNull() ?: 0 }
           .thenByDescending { semesterSortOrder(it.xqm) }
           .thenByDescending { it.credits }
           .thenBy { it.courseName },
       )
+    }
+
+    fun isMakeupOrRetake(item: GradeItem): Boolean {
+      val ex = item.examNature.trim()
+      return "补考" in ex || "重修" in ex || "缓考" in ex
+    }
+
+    /**
+     * 挂科补考 / 重修成绩覆盖规则：
+     * - 仅在同一课程（按课程代码，缺省按课程名）存在挂科记录或显式补考/重修记录时触发覆盖，
+     *   避免误合并多学期正常修读的同名课程（如「形势与政策」）。
+     * - 通过成绩优先覆盖挂科成绩；多次通过取更高绩点/更高分；多次均未通过取最新/更高分（不重复计挂科）。
+     * - 被覆盖的旧记录标记 `isOverridden = true`，新有效记录保留 `coveredOriginalScore` 供详情溯源。
+     */
+    fun applyRetakeOverrides(items: List<GradeItem>): List<GradeItem> {
+      if (items.size <= 1) return items
+      val indexed = items.mapIndexed { idx, item -> idx to item.copy(isOverridden = false, coveredOriginalScore = "") }
+      val result = indexed.map { it.second }.toMutableList()
+
+      val groups = indexed
+        .filterNot { it.second.isInvalid }
+        .groupBy { (_, item) -> item.courseCode.ifBlank { item.courseName }.trim().lowercase() }
+
+      for ((_, entries) in groups) {
+        if (entries.size <= 1) continue
+        val hasFailed = entries.any { isFail(it.second) }
+        val hasMakeup = entries.any { isMakeupOrRetake(it.second) }
+        if (!hasFailed && !hasMakeup) continue
+
+        // 选出最终生效的覆盖记录
+        val winner = entries.maxWith(
+          compareBy<Pair<Int, GradeItem>>(
+            { if (!isFail(it.second)) 1 else 0 },
+            { it.second.gpa ?: -1.0 },
+            { effectiveNumericScore(it.second) ?: -1.0 },
+            { it.second.xnm.toIntOrNull() ?: 0 },
+            { semesterSortOrder(it.second.xqm) },
+            { if (isMakeupOrRetake(it.second)) 1 else 0 },
+          ),
+        )
+
+        val overriddenScores = entries
+          .filter { it.first != winner.first }
+          .map { it.second.scoreText }
+          .filter { it.isNotBlank() }
+          .distinct()
+
+        for ((origIdx, item) in entries) {
+          if (origIdx == winner.first) {
+            result[origIdx] = item.copy(
+              isOverridden = false,
+              coveredOriginalScore = overriddenScores.joinToString(" / "),
+            )
+          } else {
+            result[origIdx] = item.copy(isOverridden = true)
+          }
+        }
+      }
+      return result
     }
 
     fun isElective(item: GradeItem): Boolean {
@@ -478,7 +538,14 @@ class GradeRepository(
       semesterKey: String?, // null = 全部学期, 否则 "$xnm|$xqm"
       courseFilter: GradeCourseFilter,
     ): List<GradeItem> {
-      return items.filter { item ->
+      // 兜底对旧版离线缓存也执行一次补考/重修覆盖，确保升级后立即可用
+      val resolved = if (items.none { it.isOverridden || it.coveredOriginalScore.isNotBlank() }) {
+        applyRetakeOverrides(items)
+      } else {
+        items
+      }
+      return resolved.filter { item ->
+        if (item.isOverridden) return@filter false
         val semOk = semesterKey == null || "${item.xnm}|${item.xqm}" == semesterKey
         val natureOk = when (courseFilter) {
           GradeCourseFilter.ALL -> true
@@ -491,12 +558,17 @@ class GradeRepository(
 
     /**
      * 按浙师大 5.0 绩点规则计算统计摘要：
+     * - 自动排除已被补考/重修覆盖的旧记录 (`isOverridden`) 与作废记录 (`isInvalid`)
      * - 优先使用正方教务返回的官方课程绩点 `jd`
      * - P/NP（通过/合格/免修，无 `jd` 且非不及格）不纳入平均绩点与加权均分分母，但计入已修学分
-     * - 标记作废 (`isInvalid`) 的记录不计入统计
      */
     fun computeSummary(items: List<GradeItem>): GradeSummary {
-      val valid = items.filterNot { it.isInvalid }
+      val resolved = if (items.none { it.isOverridden || it.coveredOriginalScore.isNotBlank() }) {
+        applyRetakeOverrides(items)
+      } else {
+        items
+      }
+      val valid = resolved.filterNot { it.isInvalid || it.isOverridden }
       var gpaWeightedSum = 0.0
       var gpaCredits = 0.0
       var scoreWeightedSum = 0.0
@@ -549,6 +621,7 @@ class GradeRepository(
       // Triple(key = "$xnm|$xqm", shortLabel, fullLabel)
       val map = LinkedHashMap<String, Triple<String, String, String>>()
       for (item in items) {
+        if (item.isOverridden) continue
         val key = "${item.xnm}|${item.xqm}"
         if (key !in map) {
           map[key] = Triple(key, formatShortSemesterLabel(item.xnm, item.xqm), item.semesterLabel)

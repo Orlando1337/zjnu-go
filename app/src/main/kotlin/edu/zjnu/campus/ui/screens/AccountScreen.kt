@@ -16,15 +16,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -40,9 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import edu.zjnu.campus.ui.CampusUiState
@@ -68,14 +61,6 @@ fun AccountScreen(
   vm: CampusViewModel,
 ) {
   val p = CampusTheme.palette
-  var username by remember { mutableStateOf("") }
-  var password by remember { mutableStateOf("") }
-  var showPassword by remember { mutableStateOf(false) }
-  var rememberMe by remember { mutableStateOf(true) }
-
-  var mfaCode by remember { mutableStateOf("") }
-  var trustDevice by remember { mutableStateOf(true) }
-
   var showThemeSheet by remember { mutableStateOf(false) }
   var showTermDateSheet by remember { mutableStateOf(false) }
   var showUpdateSourceSheet by remember { mutableStateOf(false) }
@@ -93,7 +78,7 @@ fun AccountScreen(
   )
 
   Column(modifier = Modifier.fillMaxSize().background(p.bg)) {
-    FluidHeader(kicker = "身份与系统设置", title = "账号")
+    FluidHeader(kicker = "个人账号与系统设置", title = "账号")
 
     Column(
       modifier = Modifier
@@ -102,7 +87,7 @@ fun AccountScreen(
         .padding(horizontal = 16.dp, vertical = 14.dp),
       verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-      // 1. 认证状态卡片
+      // 1. 账号状态卡片（已登录 / 未登录）
       FluidCard(modifier = Modifier.fillMaxWidth()) {
         Row(
           modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -116,14 +101,14 @@ fun AccountScreen(
             ) {
               StatusDot(color = if (ui.isLoggedIn) p.accent else p.muted, size = 8.dp)
               Text(
-                text = if (ui.isLoggedIn) "WebVPN 已连接" else "WebVPN 未登录",
+                text = if (ui.isLoggedIn) "已登录" else "未登录",
                 style = MaterialTheme.typography.titleMedium,
                 color = p.ink,
               )
             }
             Spacer(Modifier.height(4.dp))
             Text(
-              text = "可信设备 · bfp ****${ui.deviceBfpTail}",
+              text = "统一身份认证 · 可信设备 ****${ui.deviceBfpTail}",
               style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
               color = p.muted,
             )
@@ -139,7 +124,7 @@ fun AccountScreen(
               .padding(horizontal = 14.dp, vertical = 8.dp),
           ) {
             Text(
-              text = if (ui.isAuthLoading) "检测中" else "检测",
+              text = if (ui.isAuthLoading) "检测中" else "检测状态",
               style = MaterialTheme.typography.labelLarge,
               color = p.ink,
             )
@@ -147,156 +132,7 @@ fun AccountScreen(
         }
       }
 
-      if (ui.authError != null) {
-        FluidCard(modifier = Modifier.fillMaxWidth(), backgroundColor = p.dangerSoft) {
-          Text(
-            text = ui.authError,
-            modifier = Modifier.padding(14.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = p.danger,
-          )
-        }
-      }
-
-      // 2. 登录表单 / 交互式二验
-      val mfa = ui.mfaChallenge
-      if (mfa != null) {
-        Column {
-          FluidSectionTitle("多因子二次验证")
-          FluidCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-              if (!ui.mfaStatusTip.isNullOrBlank()) {
-                Text(ui.mfaStatusTip, style = MaterialTheme.typography.bodySmall, color = p.accentInk)
-              }
-              FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                mfa.methods.forEach { method ->
-                  FluidPillChip(
-                    label = method.label,
-                    selected = mfa.currentType == method.type,
-                    enabled = !ui.isAuthLoading,
-                    onClick = { vm.switchMfaMethod(method.type) },
-                  )
-                }
-              }
-
-              if (mfa.currentType != "10") {
-                FluidSecondaryButton(
-                  text = if (ui.mfaCooldownSec > 0) "已发送 (${ui.mfaCooldownSec}s 后重发)" else "发送验证码",
-                  enabled = !ui.isAuthLoading && ui.mfaCooldownSec == 0,
-                  onClick = { vm.sendMfaCode() },
-                  modifier = Modifier.fillMaxWidth(),
-                )
-              }
-
-              OutlinedTextField(
-                value = mfaCode,
-                onValueChange = { mfaCode = it },
-                label = { Text(if (mfa.currentType == "10") "6 位安全令牌 OTP" else "验证码") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = textFieldColors,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth(),
-              )
-
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-              ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                  Text("信任此设备", style = MaterialTheme.typography.bodyMedium, color = p.ink)
-                  Text("下次同机登录可免二验", style = MaterialTheme.typography.bodySmall, color = p.muted)
-                }
-                FluidSwitch(checked = trustDevice, onCheckedChange = { trustDevice = it })
-              }
-
-              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FluidSecondaryButton(
-                  text = "取消",
-                  enabled = !ui.isAuthLoading,
-                  onClick = {
-                    mfaCode = ""
-                    vm.cancelMfa()
-                  },
-                  modifier = Modifier.weight(1f),
-                )
-                FluidPrimaryButton(
-                  text = "验证并登录",
-                  loading = ui.isAuthLoading,
-                  enabled = mfaCode.isNotBlank(),
-                  onClick = { vm.submitMfaCode(mfaCode, trustDevice) },
-                  modifier = Modifier.weight(1.4f),
-                )
-              }
-            }
-          }
-        }
-      } else if (!ui.isLoggedIn) {
-        Column {
-          FluidSectionTitle("统一身份认证")
-          FluidCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-              Text(
-                text = "密码仅在本地加密后直连学校官方 WebVPN，不经过第三方服务器，不保存明文密码。",
-                style = MaterialTheme.typography.bodySmall,
-                color = p.muted,
-              )
-              OutlinedTextField(
-                value = username,
-                onValueChange = { username = it },
-                label = { Text("学号 / 工号") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = textFieldColors,
-                modifier = Modifier.fillMaxWidth(),
-              )
-              OutlinedTextField(
-                value = password,
-                onValueChange = { password = it },
-                label = { Text("统一身份认证密码") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = textFieldColors,
-                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = {
-                  IconButton(onClick = { showPassword = !showPassword }) {
-                    Icon(
-                      if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                      contentDescription = null,
-                      tint = p.muted,
-                    )
-                  }
-                },
-                modifier = Modifier.fillMaxWidth(),
-              )
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-              ) {
-                Text("7 天免登录", style = MaterialTheme.typography.bodyMedium, color = p.ink)
-                FluidSwitch(checked = rememberMe, onCheckedChange = { rememberMe = it })
-              }
-              FluidPrimaryButton(
-                text = "登录",
-                loading = ui.isAuthLoading,
-                onClick = {
-                  val pw = password
-                  password = ""
-                  vm.login(username, pw, rememberMe)
-                },
-                modifier = Modifier.fillMaxWidth(),
-              )
-            }
-          }
-        }
-      }
-
-      // 3. 分组设置：外观与课表
+      // 2. 分组设置：外观与课表
       Column {
         FluidSectionTitle("外观与课表")
         FluidCard(modifier = Modifier.fillMaxWidth()) {
@@ -327,7 +163,7 @@ fun AccountScreen(
         }
       }
 
-      // 4. 分组设置：应用云更新
+      // 3. 分组设置：应用云更新
       Column {
         FluidSectionTitle("应用更新")
         FluidCard(modifier = Modifier.fillMaxWidth()) {
@@ -366,38 +202,36 @@ fun AccountScreen(
         }
       }
 
-      // 5. 分组操作：会话管理
-      if (ui.isLoggedIn) {
-        FluidCard(modifier = Modifier.fillMaxWidth()) {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .fluidClickable(haptic = true, pressedScale = 0.985f) { vm.logout(resetDeviceBfp = false) }
-              .padding(vertical = 14.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            Text(
-              text = "退出登录",
-              style = MaterialTheme.typography.bodyLarge,
-              fontWeight = FontWeight.Medium,
-              color = p.ink,
-            )
-          }
-          FluidInsetDivider()
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .fluidClickable(haptic = true, pressedScale = 0.985f) { vm.logout(resetDeviceBfp = true) }
-              .padding(vertical = 14.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            Text(
-              text = "退出并重置设备标识",
-              style = MaterialTheme.typography.bodyLarge,
-              fontWeight = FontWeight.Medium,
-              color = p.danger,
-            )
-          }
+      // 4. 退出账号操作（退出后返回全屏登录页）
+      FluidCard(modifier = Modifier.fillMaxWidth()) {
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .fluidClickable(haptic = true, pressedScale = 0.985f) { vm.logout(resetDeviceBfp = false) }
+            .padding(vertical = 14.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = "退出登录",
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            color = p.ink,
+          )
+        }
+        FluidInsetDivider()
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .fluidClickable(haptic = true, pressedScale = 0.985f) { vm.logout(resetDeviceBfp = true) }
+            .padding(vertical = 14.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = "退出并重置设备标识",
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            color = p.danger,
+          )
         }
       }
 
