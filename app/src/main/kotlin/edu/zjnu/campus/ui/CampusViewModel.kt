@@ -7,8 +7,13 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import edu.zjnu.campus.core.AppContainer
+import edu.zjnu.campus.data.GradeRepository
 import edu.zjnu.campus.data.ScheduleRepository
 import edu.zjnu.campus.ui.theme.ThemeMode
+import edu.zjnu.campus.data.model.GradeCourseFilter
+import edu.zjnu.campus.data.model.GradeItem
+import edu.zjnu.campus.data.model.GradeSnapshot
+import edu.zjnu.campus.data.model.GradeSubItem
 import edu.zjnu.campus.data.model.LoginOutcome
 import edu.zjnu.campus.data.model.MfaChallenge
 import edu.zjnu.campus.data.model.MyBookingRecord
@@ -33,6 +38,7 @@ import kotlinx.coroutines.launch
 
 enum class AppTab(val label: String) {
   SCHEDULE("课表"),
+  GRADES("成绩"),
   VENUES("场馆"),
   ORDERS("预约"),
   ACCOUNT("账号"),
@@ -60,6 +66,15 @@ data class CampusUiState(
   val autoSyncEnabled: Boolean = true,
   val termStartDate: String = ScheduleRepository.defaultTermStartDate(),
   val semesterOptions: List<SemesterOption> = ScheduleRepository.availableSemesters(),
+
+  // 成绩与绩点状态
+  val grades: GradeSnapshot? = null,
+  val isSyncingGrades: Boolean = false,
+  val selectedGradeSemesterKey: String? = null, // null = 全部学期
+  val gradeCourseFilter: GradeCourseFilter = GradeCourseFilter.ALL,
+  val gradeDetailsById: Map<String, List<GradeSubItem>> = emptyMap(),
+  val loadingGradeDetailId: String? = null,
+  val gradeDetailError: String? = null,
 
   // 场馆状态
   val venues: List<VenueInfo> = emptyList(),
@@ -91,6 +106,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
   private val container = AppContainer.get(application)
   private val authRepo = container.authRepository
   private val scheduleRepo = container.scheduleRepository
+  private val gradeRepo = container.gradeRepository
   private val tycgRepo = container.tycgRepository
   private val updateRepo = container.updateRepository
 
@@ -104,6 +120,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
 
   init {
     val cached = scheduleRepo.loadCachedSnapshot()
+    val cachedGrades = gradeRepo.loadCachedSnapshot()
     val termStart = cached?.termStartDate ?: scheduleRepo.getSavedTermStartDate()
     val autoSync = scheduleRepo.isAutoSyncEnabled()
     val bfp = container.cookieJar.getOrCreateDeviceBfp(reset = false)
@@ -116,6 +133,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
       it.copy(
         themeMode = savedTheme,
         schedule = cached,
+        grades = cachedGrades,
         termStartDate = termStart,
         selectedWeek = ScheduleRepository.currentWeekNumber(termStart),
         autoSyncEnabled = autoSync,
@@ -139,6 +157,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
   fun selectTab(tab: AppTab) {
     _ui.update { it.copy(currentTab = tab) }
     when (tab) {
+      AppTab.GRADES -> if (_ui.value.grades == null && _ui.value.isLoggedIn && !_ui.value.isSyncingGrades) syncGrades()
       AppTab.VENUES -> if (_ui.value.venues.isEmpty() && _ui.value.isLoggedIn) loadVenues()
       AppTab.ORDERS -> if (_ui.value.isLoggedIn) loadMyBookings()
       else -> Unit
@@ -295,6 +314,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
   fun logout(resetDeviceBfp: Boolean = false) {
     authRepo.clearSession(resetDeviceBfp)
     tycgRepo.clearToken()
+    gradeRepo.clearSessionCache()
     val bfp = container.cookieJar.getOrCreateDeviceBfp(reset = false)
     _ui.update {
       it.copy(
@@ -304,6 +324,9 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
         daySchedule = null,
         selectedCells = emptyList(),
         myBookings = emptyList(),
+        gradeDetailsById = emptyMap(),
+        loadingGradeDetailId = null,
+        gradeDetailError = null,
         deviceBfpTail = bfp.takeLast(6),
       )
     }
@@ -384,6 +407,85 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
       putExtra(Intent.EXTRA_STREAM, uri)
       putExtra(Intent.EXTRA_SUBJECT, "浙师大课表 ${snap.semesterLabel}")
       addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+  }
+
+  // ==================== 成绩与绩点查询 ====================
+
+  fun syncGrades(xnm: String? = null, xqm: String? = null) {
+    if (_ui.value.isSyncingGrades) return
+    viewModelScope.launch {
+      _ui.update { it.copy(isSyncingGrades = true) }
+      gradeRepo.syncGrades(xnm, xqm).fold(
+        onSuccess = { snap ->
+          val availableKeys = GradeRepository.extractSemesterKeys(snap.items).map { it.first }.toSet()
+          val nextSelected = _ui.value.selectedGradeSemesterKey?.takeIf { it in availableKeys }
+          _ui.update {
+            it.copy(
+              grades = snap,
+              isSyncingGrades = false,
+              isLoggedIn = true,
+              selectedGradeSemesterKey = nextSelected,
+              gradeDetailsById = emptyMap(),
+            )
+          }
+          val msg = if (snap.items.isEmpty()) {
+            "教务系统暂未返回已发布成绩记录"
+          } else {
+            "成绩同步完成，共 ${snap.items.size} 门课程记录"
+          }
+          notify(msg)
+        },
+        onFailure = { e ->
+          _ui.update { it.copy(isSyncingGrades = false) }
+          notify("成绩同步失败：${e.message}")
+        },
+      )
+    }
+  }
+
+  fun selectGradeSemester(semesterKey: String?) {
+    _ui.update { it.copy(selectedGradeSemesterKey = semesterKey) }
+  }
+
+  fun setGradeCourseFilter(filter: GradeCourseFilter) {
+    _ui.update { it.copy(gradeCourseFilter = filter) }
+  }
+
+  fun loadGradeDetail(item: GradeItem) {
+    if (item.jxbId.isBlank()) {
+      _ui.update { it.copy(loadingGradeDetailId = null, gradeDetailError = null) }
+      return
+    }
+    if (item.id in _ui.value.gradeDetailsById) {
+      _ui.update { it.copy(loadingGradeDetailId = null, gradeDetailError = null) }
+      return
+    }
+    if (!_ui.value.isLoggedIn) {
+      _ui.update { it.copy(loadingGradeDetailId = null, gradeDetailError = "当前为离线缓存，登录后可拉取平时/期末分项明细") }
+      return
+    }
+    viewModelScope.launch {
+      _ui.update { it.copy(loadingGradeDetailId = item.id, gradeDetailError = null) }
+      gradeRepo.fetchGradeDetail(item).fold(
+        onSuccess = { subItems ->
+          _ui.update {
+            it.copy(
+              loadingGradeDetailId = if (it.loadingGradeDetailId == item.id) null else it.loadingGradeDetailId,
+              gradeDetailsById = it.gradeDetailsById + (item.id to subItems),
+              gradeDetailError = null,
+            )
+          }
+        },
+        onFailure = { e ->
+          _ui.update {
+            it.copy(
+              loadingGradeDetailId = if (it.loadingGradeDetailId == item.id) null else it.loadingGradeDetailId,
+              gradeDetailError = e.message ?: "未获取到分项明细",
+            )
+          }
+        },
+      )
     }
   }
 

@@ -72,6 +72,64 @@ data class ScheduleSnapshot(
   val courses: List<CourseItem>,
 )
 
+// ==================== 成绩与绩点模型 ====================
+
+@Serializable
+data class GradeItem(
+  val id: String,
+  val courseCode: String = "",
+  val courseName: String,
+  val xnm: String,
+  val xqm: String,
+  val semesterLabel: String,
+  val scoreText: String,
+  val numericScore: Double? = null,
+  val gpa: Double? = null,
+  val credits: Double = 0.0,
+  val creditGpa: Double? = null,
+  val courseNature: String = "",
+  val courseCategory: String = "",
+  val examNature: String = "",
+  val teacher: String = "",
+  val department: String = "",
+  val jxbId: String = "",
+  val className: String = "",
+  val isDegreeCourse: Boolean = false,
+  val isInvalid: Boolean = false,
+  val remark: String = "",
+)
+
+@Serializable
+data class GradeSubItem(
+  val name: String,
+  val ratio: String = "",
+  val score: String = "",
+)
+
+@Serializable
+data class GradeSnapshot(
+  val lastSyncedEpochMs: Long,
+  val items: List<GradeItem>,
+)
+
+enum class GradeCourseFilter(val label: String) {
+  ALL("全部"),
+  REQUIRED("必修"),
+  ELECTIVE("选修"),
+}
+
+data class GradeSummary(
+  val weightedGpa: Double?,
+  val weightedAvgScore: Double?,
+  val earnedCredits: Double,
+  val gpaCredits: Double,
+  val courseCount: Int,
+  val passedCount: Int,
+  val excellentCount: Int,
+  val goodCount: Int,
+  val failedCount: Int,
+)
+
 // ==================== 体育场馆模型 ====================
 
 data class VenueInfo(

@@ -74,12 +74,13 @@ val AppleFluidDarkPalette = CampusPalette(
   toastBg = Color(0xF526262A),
   toastInk = Color(0xFFF5F5F7),
   coursePalette = listOf(
-    CourseColorSpec(Color(0x262DD4BF), Color(0xFFCCFBF1), Color(0xFF2DD4BF)),
-    CourseColorSpec(Color(0x2660A5FA), Color(0xFFDBEAFE), Color(0xFF60A5FA)),
-    CourseColorSpec(Color(0x26FB923C), Color(0xFFFFEDD5), Color(0xFFFB923C)),
-    CourseColorSpec(Color(0x26C084FC), Color(0xFFF3E8FF), Color(0xFFC084FC)),
-    CourseColorSpec(Color(0x26FB7185), Color(0xFFFFE4E6), Color(0xFFFB7185)),
-    CourseColorSpec(Color(0x26FBBF24), Color(0xFFFEF3C7), Color(0xFFFBBF24)),
+    // 与 OLED 深黑 + 松石绿体系契合的不透明低饱和冷色系（零透底、无杂色冲突）
+    CourseColorSpec(Color(0xFF162D2B), Color(0xFFCCFBF1), Color(0xFF2DD4BF)),
+    CourseColorSpec(Color(0xFF162934), Color(0xFFD6F1FF), Color(0xFF38BDF8)),
+    CourseColorSpec(Color(0xFF192D24), Color(0xFFD1FAE5), Color(0xFF34D399)),
+    CourseColorSpec(Color(0xFF1C2636), Color(0xFFDCEAFE), Color(0xFF60A5FA)),
+    CourseColorSpec(Color(0xFF222437), Color(0xFFE0E7FF), Color(0xFF818CF8)),
+    CourseColorSpec(Color(0xFF27282D), Color(0xFFEAEAEF), Color(0xFF94A3B8)),
   ),
 )
 
@@ -110,11 +111,12 @@ val AppleFluidLightPalette = CampusPalette(
   toastBg = Color(0xF51C1C1E),
   toastInk = Color(0xFFFFFFFF),
   coursePalette = listOf(
-    CourseColorSpec(Color(0x1C0F766E), Color(0xFF115E59), Color(0xFF0F766E)),
-    CourseColorSpec(Color(0x1A2563EB), Color(0xFF1D4ED8), Color(0xFF2563EB)),
-    CourseColorSpec(Color(0x1AEA580C), Color(0xFFC2410C), Color(0xFFEA580C)),
-    CourseColorSpec(Color(0x1A7C3AED), Color(0xFF6D28D9), Color(0xFF7C3AED)),
-    CourseColorSpec(Color(0x1AE11D48), Color(0xFFBE123C), Color(0xFFE11D48)),
-    CourseColorSpec(Color(0x1CD97706), Color(0xFFB45309), Color(0xFFD97706)),
+    // 与浅灰分组画布 + 浙师深松石绿契合的不透明柔和冷色系
+    CourseColorSpec(Color(0xFFE6F6F4), Color(0xFF0F5C56), Color(0xFF0F766E)),
+    CourseColorSpec(Color(0xFFE8F4FC), Color(0xFF0C4A6E), Color(0xFF0284C7)),
+    CourseColorSpec(Color(0xFFE7F6EE), Color(0xFF065F46), Color(0xFF059669)),
+    CourseColorSpec(Color(0xFFEBF2FE), Color(0xFF1E40AF), Color(0xFF2563EB)),
+    CourseColorSpec(Color(0xFFEEF0FD), Color(0xFF3730A3), Color(0xFF4F46E5)),
+    CourseColorSpec(Color(0xFFF1F3F6), Color(0xFF334155), Color(0xFF64748B)),
   ),
 )

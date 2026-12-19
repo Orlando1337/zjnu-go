@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.SportsTennis
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
@@ -47,6 +48,7 @@ import edu.zjnu.campus.ui.components.FluidPrimaryButton
 import edu.zjnu.campus.ui.components.FluidSecondaryButton
 import edu.zjnu.campus.ui.components.SonnerToast
 import edu.zjnu.campus.ui.screens.AccountScreen
+import edu.zjnu.campus.ui.screens.GradesScreen
 import edu.zjnu.campus.ui.screens.OrdersScreen
 import edu.zjnu.campus.ui.screens.ScheduleScreen
 import edu.zjnu.campus.ui.screens.VenuesScreen
@@ -68,6 +70,7 @@ fun CampusApp(vm: CampusViewModel = viewModel()) {
   val tabSpecs = remember {
     listOf(
       BottomTabSpec(AppTab.SCHEDULE.label, Icons.Default.CalendarMonth),
+      BottomTabSpec(AppTab.GRADES.label, Icons.Default.School),
       BottomTabSpec(AppTab.VENUES.label, Icons.Default.SportsTennis),
       BottomTabSpec(AppTab.ORDERS.label, Icons.Default.ConfirmationNumber),
       BottomTabSpec(AppTab.ACCOUNT.label, Icons.Default.Person),
@@ -80,6 +83,7 @@ fun CampusApp(vm: CampusViewModel = viewModel()) {
       Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         when (ui.currentTab) {
           AppTab.SCHEDULE -> ScheduleScreen(ui = ui, vm = vm)
+          AppTab.GRADES -> GradesScreen(ui = ui, vm = vm)
           AppTab.VENUES -> VenuesScreen(ui = ui, vm = vm)
           AppTab.ORDERS -> OrdersScreen(ui = ui, vm = vm)
           AppTab.ACCOUNT -> AccountScreen(ui = ui, vm = vm)

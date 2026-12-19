@@ -223,7 +223,7 @@ fun ScheduleScreen(
         Text("选择同步学期", style = MaterialTheme.typography.titleLarge, color = p.ink)
         FluidCard(modifier = Modifier.fillMaxWidth()) {
           ui.semesterOptions.forEachIndexed { idx, opt ->
-            val current = snapshot?.xnm == opt.xnm && snapshot?.xqm == opt.xqm
+            val current = snapshot != null && snapshot.xnm == opt.xnm && snapshot.xqm == opt.xqm
             Row(
               modifier = Modifier
                 .fillMaxWidth()
@@ -453,12 +453,20 @@ private fun WeeklyTimetableView(
             ) {
               Column(modifier = Modifier.fillMaxSize()) {
                 for (period in 1..totalPeriods) {
+                  // 课程跨节内部不绘制横线，避免网格线穿过课程块
+                  val coveredInside = dayCourses.any { c ->
+                    val sp = c.startPeriod.coerceIn(1, totalPeriods)
+                    val ep = c.endPeriod.coerceIn(sp, totalPeriods)
+                    period in sp until ep
+                  }
                   Box(modifier = Modifier.fillMaxWidth().height(periodHeight)) {
-                    HorizontalDivider(
-                      modifier = Modifier.align(Alignment.BottomCenter),
-                      thickness = 0.5.dp,
-                      color = p.hairline.copy(alpha = 0.6f),
-                    )
+                    if (!coveredInside && period < totalPeriods) {
+                      HorizontalDivider(
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                        thickness = 0.5.dp,
+                        color = p.hairline.copy(alpha = 0.5f),
+                      )
+                    }
                   }
                 }
               }
@@ -477,6 +485,7 @@ private fun WeeklyTimetableView(
                     .padding(horizontal = 2.dp, vertical = 1.5.dp)
                     .clip(blockShape)
                     .background(spec.bg)
+                    .border(0.5.dp, spec.bar.copy(alpha = if (p.isDark) 0.28f else 0.18f), blockShape)
                     .fluidClickable(haptic = true, pressedScale = 0.96f) { onCourseClick(c) },
                 ) {
                   // 左侧 2.5dp 语义色条

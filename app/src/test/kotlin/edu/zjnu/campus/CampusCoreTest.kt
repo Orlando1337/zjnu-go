@@ -8,11 +8,13 @@ import edu.zjnu.campus.core.WrdVpn
 import okhttp3.CookieJar
 import java.net.InetSocketAddress
 import edu.zjnu.campus.data.AuthRepository
+import edu.zjnu.campus.data.GradeRepository
 import edu.zjnu.campus.data.ScheduleRepository
 import edu.zjnu.campus.data.TycgRepository
 import edu.zjnu.campus.data.UpdateRepository
 import edu.zjnu.campus.data.model.CloudReleaseInfo
 import edu.zjnu.campus.data.model.FreeCourtCell
+import edu.zjnu.campus.data.model.GradeCourseFilter
 import java.io.File
 import edu.zjnu.campus.data.model.ScheduleSnapshot
 import edu.zjnu.campus.data.model.SelectedBookingCell
@@ -317,5 +319,136 @@ class CampusCoreTest {
     } finally {
       tmp.delete()
     }
+  }
+
+  @Test
+  fun testGradeParsingSummaryAndDetailBreakdown() {
+    assertEquals(
+      "N305005",
+      GradeRepository.discoverGradeGnmkdm("""<a onclick="clickMenu('N305005','/cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005')">成绩查询</a>"""),
+    )
+
+    val payload = Json.parseToJsonElement(
+      """
+      {
+        "items": [
+          {
+            "kcmc": "物理化学",
+            "kch": "CHEM201",
+            "xnm": "2025",
+            "xqm": "3",
+            "xnmmc": "2025-2026",
+            "xqmmc": "1",
+            "cj": "92",
+            "bfzcj": "92",
+            "jd": "4.2",
+            "xf": "4.0",
+            "kcxzmc": "专业必修课",
+            "ksxz": "正常考试",
+            "jsxm": "测试老师A",
+            "jxb_id": "JXB001",
+            "sfxwkc": "是"
+          },
+          {
+            "kcmc": "音乐鉴赏",
+            "kch": "ART102",
+            "xnm": "2025",
+            "xqm": "12",
+            "xnmmc": "2025-2026",
+            "xqmmc": "2",
+            "cj": "优秀",
+            "bfzcj": "95",
+            "jd": "4.5",
+            "xf": "2.0",
+            "kcxzmc": "通识选修课",
+            "ksxz": "正常考试",
+            "jxb_id": "JXB002"
+          },
+          {
+            "kcmc": "创新创业实践",
+            "kch": "PRAC01",
+            "xnm": "2025",
+            "xqm": "12",
+            "cj": "合格",
+            "xf": "1.0",
+            "kcxzmc": "专业必修课",
+            "ksxz": "正常考试"
+          },
+          {
+            "kcmc": "高等数学B",
+            "kch": "MATH101",
+            "xnm": "2024",
+            "xqm": "12",
+            "cj": "55",
+            "bfzcj": "55",
+            "jd": "0",
+            "xf": "3.0",
+            "kcxzmc": "学科基础必修",
+            "ksxz": "正常考试"
+          },
+          {
+            "kcmc": "作废测试课",
+            "kch": "VOID01",
+            "xnm": "2024",
+            "xqm": "12",
+            "cj": "100",
+            "bfzcj": "100",
+            "jd": "5.0",
+            "xf": "5.0",
+            "kcxzmc": "专业必修课",
+            "sfzf": "是"
+          }
+        ]
+      }
+      """.trimIndent(),
+    ).jsonObject
+
+    val grades = GradeRepository.parseGradesPayload(payload)
+    assertEquals(5, grades.size)
+    // 排序：2025 第2学期优先于 2025 第1学期优先于 2024 第2学期
+    assertEquals("2025", grades[0].xnm)
+    assertEquals("12", grades[0].xqm)
+    assertEquals("2025-2026 第2学期", grades[0].semesterLabel)
+
+    // 全量统计（不含作废，合格计学分不计绩点分母，不及格计入绩点分母不计已修学分）
+    val allSummary = GradeRepository.computeSummary(grades)
+    assertEquals(4, allSummary.courseCount)
+    assertEquals(3, allSummary.passedCount)
+    assertEquals(1, allSummary.failedCount)
+    assertEquals(2, allSummary.excellentCount)
+    assertEquals(7.0, allSummary.earnedCredits, 1e-6) // 4.0 + 2.0 + 1.0
+    assertEquals(9.0, allSummary.gpaCredits, 1e-6)    // 4.0 + 2.0 + 3.0
+    val expectedGpa = (4.0 * 4.2 + 2.0 * 4.5 + 3.0 * 0.0) / 9.0
+    assertEquals(expectedGpa, allSummary.weightedGpa!!, 1e-6)
+
+    // 必修筛选（排除通识选修课）
+    val reqOnly = GradeRepository.filterGrades(grades, null, GradeCourseFilter.REQUIRED)
+    assertTrue(reqOnly.none { it.courseName == "音乐鉴赏" })
+    val elecOnly = GradeRepository.filterGrades(grades, null, GradeCourseFilter.ELECTIVE)
+    assertEquals(listOf("音乐鉴赏"), elecOnly.map { it.courseName })
+
+    // 平时分 / 期末分 HTML 表格解析
+    val htmlDetail = """
+      <table id="subtab">
+        <tbody>
+          <tr><td>成绩分项</td><td>成绩分项比例</td><td>成绩</td></tr>
+          <tr><td>平时成绩</td><td>40%</td><td>96</td></tr>
+          <tr><td>期末成绩</td><td>60%</td><td>89</td></tr>
+        </tbody>
+      </table>
+    """.trimIndent()
+    val parsedHtml = GradeRepository.parseGradeDetailResponse(htmlDetail)
+    assertEquals(2, parsedHtml.size)
+    assertEquals("平时成绩", parsedHtml[0].name)
+    assertEquals("40%", parsedHtml[0].ratio)
+    assertEquals("96", parsedHtml[0].score)
+
+    // JSON 分项解析（带括号比例拆分）
+    val jsonDetail = """{"items":[{"xmblmc":"平时(30%)","xmcj":"95"},{"xmblmc":"期末(70%)","xmcj":"90"}]}"""
+    val parsedJson = GradeRepository.parseGradeDetailResponse(jsonDetail)
+    assertEquals(2, parsedJson.size)
+    assertEquals("平时", parsedJson[0].name)
+    assertEquals("30%", parsedJson[0].ratio)
+    assertEquals("95", parsedJson[0].score)
   }
 }
