@@ -14,6 +14,8 @@ object CampusConstants {
   const val WEBVPN_ORIGIN = "https://webvpn.zjnu.edu.cn"
   const val TYCG_URL = "https://tycg.zjnu.edu.cn/"
   const val JWDD_SSO_URL = "https://jwdd.zjnu.edu.cn/sso/jziotlogin"
+  const val ZWGL_URL = "http://zwgl.zjnu.edu.cn/"
+  const val ZWGL_CAS_URL = "http://zwgl.zjnu.edu.cn/api/cas/cas"
   const val DEFAULT_VENUE_ID = 236
   const val USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"

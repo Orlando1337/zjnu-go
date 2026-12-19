@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,7 +51,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,7 +70,6 @@ import edu.zjnu.campus.ui.components.FluidPillChip
 import edu.zjnu.campus.ui.components.FluidPrimaryButton
 import edu.zjnu.campus.ui.components.FluidSecondaryButton
 import edu.zjnu.campus.ui.components.FluidSegmentedControl
-import edu.zjnu.campus.ui.components.FluidSwitch
 import edu.zjnu.campus.ui.components.StatusDot
 import edu.zjnu.campus.ui.components.fluidClickable
 import edu.zjnu.campus.ui.components.sportCategoryLabel
@@ -213,7 +210,6 @@ fun VenuesScreen(
 
   // 手动预约确认单 BottomSheet（仅展示场馆名、日期、时段与几号场；免费场次不展示 0 元价格）
   ui.orderPreview?.let { preview ->
-    var dryRunOnly by remember(preview) { mutableStateOf(true) }
     val hasPositivePrice = (preview.totalPrice.toDoubleOrNull() ?: 0.0) > 0.0
     val first = ui.selectedCells.firstOrNull()
 
@@ -334,39 +330,6 @@ fun VenuesScreen(
           }
         }
 
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text("仅 Dry-Run 预览", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = p.ink)
-            Text("仅核对请求体，不真实提交订单", style = MaterialTheme.typography.bodySmall, color = p.muted)
-          }
-          FluidSwitch(checked = dryRunOnly, onCheckedChange = { dryRunOnly = it })
-        }
-
-        if (dryRunOnly) {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .heightIn(max = 150.dp)
-              .clip(RoundedCornerShape(12.dp))
-              .background(p.surface2)
-              .border(0.5.dp, p.hairline, RoundedCornerShape(12.dp))
-              .verticalScroll(rememberScrollState())
-              .padding(12.dp),
-          ) {
-            Text(
-              text = preview.jsonBody,
-              fontFamily = FontFamily.Monospace,
-              fontSize = 11.sp,
-              lineHeight = 15.sp,
-              color = p.ink2,
-            )
-          }
-        }
-
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
           FluidSecondaryButton(
             text = "取消",
@@ -374,21 +337,13 @@ fun VenuesScreen(
             enabled = !ui.isSubmittingOrder,
             modifier = Modifier.weight(1f),
           )
-          if (dryRunOnly) {
-            FluidPrimaryButton(
-              text = "关闭预览",
-              onClick = { vm.dismissOrderPreview() },
-              modifier = Modifier.weight(1.3f),
-            )
-          } else {
-            FluidPrimaryButton(
-              text = "确认预约",
-              loading = ui.isSubmittingOrder,
-              enabled = preview.warnings.isEmpty(),
-              onClick = { vm.confirmAndSubmitOrder() },
-              modifier = Modifier.weight(1.3f),
-            )
-          }
+          FluidPrimaryButton(
+            text = "确认预约",
+            loading = ui.isSubmittingOrder,
+            enabled = preview.warnings.isEmpty(),
+            onClick = { vm.confirmAndSubmitOrder() },
+            modifier = Modifier.weight(1.3f),
+          )
         }
       }
     }

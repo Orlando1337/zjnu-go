@@ -9,6 +9,7 @@ import okhttp3.CookieJar
 import java.net.InetSocketAddress
 import edu.zjnu.campus.data.AuthRepository
 import edu.zjnu.campus.data.GradeRepository
+import edu.zjnu.campus.data.LibraryRepository
 import edu.zjnu.campus.data.ScheduleRepository
 import edu.zjnu.campus.data.TycgRepository
 import edu.zjnu.campus.data.UpdateRepository
@@ -16,7 +17,12 @@ import edu.zjnu.campus.data.model.CloudReleaseInfo
 import edu.zjnu.campus.data.model.FreeCourtCell
 import edu.zjnu.campus.data.model.GradeCourseFilter
 import edu.zjnu.campus.data.model.GradeItem
+import edu.zjnu.campus.data.model.LibraryAreaNode
+import edu.zjnu.campus.data.model.LibraryDateOption
+import edu.zjnu.campus.data.model.LibraryDateSegment
+import edu.zjnu.campus.data.model.LibrarySeatItem
 import edu.zjnu.campus.data.model.MyBookingRecord
+import java.time.LocalDate
 import java.io.File
 import edu.zjnu.campus.data.model.ScheduleSnapshot
 import edu.zjnu.campus.data.model.SelectedBookingCell
@@ -543,5 +549,224 @@ class CampusCoreTest {
     assertEquals(1, parsed.size)
     assertTrue(parsed[0].canCancel)
     assertEquals("7", parsed[0].id)
+  }
+
+  @Test
+  fun testLibraryCryptoParsingAndDryRunPreview() {
+    val fixedDate = LocalDate.of(2026, 12, 19)
+    assertEquals("2026121991216202", LibraryRepository.dailyAesKey(fixedDate))
+
+    val plain = """{"seat_id":"101","segment":"202"}"""
+    val cipher = LibraryRepository.encryptPayload(plain, fixedDate)
+    assertEquals(plain, LibraryRepository.decryptPayload(cipher, fixedDate))
+
+    assertEquals(
+      "TICKET_XYZ",
+      LibraryRepository.extractCasParam("https://webvpn.zjnu.edu.cn/http/abc/h5/", "/CAS?cas=TICKET_XYZ"),
+    )
+    assertEquals(
+      "TICKET_Q",
+      LibraryRepository.extractCasParam("https://webvpn.zjnu.edu.cn/http/abc/h5/?cas=TICKET_Q", null),
+    )
+
+    val cfg = LibraryRepository.parseConfigJson(
+      """{"web":{"title":"浙江师范图书馆座位预约系统","seatcancel":"-60"},"config":{"start":"07:00","end":"23:59","new":"07:00","cas_url":"http:\/\/zwgl.zjnu.edu.cn\/api\/cas\/cas"}}""",
+    )
+    assertEquals("http://zwgl.zjnu.edu.cn/api/cas/cas", cfg.casUrl)
+    assertEquals(-60, cfg.cancelLimitMin)
+
+    val treeJson = Json.parseToJsonElement(
+      """{"code":1,"data":[{"id":"1","name":"图文信息中心","children":[{"id":"10","name":"四楼","children":[{"id":"100","name":"407自习室","free_num":12,"total_num":80,"isValid":1}]}]}]}""",
+    ).jsonObject
+    val tree = LibraryRepository.parseAreaTree(treeJson)
+    assertEquals(1, tree.size)
+    val area = tree[0].children[0].children[0]
+    assertEquals("407自习室", area.name)
+    assertEquals(12, area.freeCount)
+
+    val seatsJson = Json.parseToJsonElement(
+      """{"code":1,"data":[{"id":"501","name":"A01","status":1,"in_label":1},{"id":"502","name":"A02","status":6,"in_label":1}]}""",
+    ).jsonObject
+    val seats = LibraryRepository.parseSeatList(seatsJson)
+    assertEquals(2, seats.size)
+    assertTrue(seats[0].isFree)
+    assertFalse(seats[1].isFree)
+    assertEquals("使用中", seats[1].statusLabel)
+
+    val preview = LibraryRepository.buildSeatBookingDryRunPreview(
+      zwglBaseUrl = "https://webvpn.zjnu.edu.cn/http/abc/",
+      buildingName = "图文信息中心",
+      floorName = "四楼",
+      area = area,
+      date = LibraryDateOption("2026-12-20", "12/20", "明天"),
+      segment = LibraryDateSegment("202", "08:00", "22:00"),
+      seat = seats[0],
+      encryptDate = fixedDate,
+    )
+    assertTrue(preview.endpointUrl.endsWith("/api/Seat/confirm"))
+    assertNotNull(preview.encryptedJsonBody)
+    val env = Json.parseToJsonElement(preview.encryptedJsonBody!!).jsonObject
+    assertEquals("bearer<token>", env["authorization"]!!.jsonPrimitive.content)
+    val decrypted = LibraryRepository.decryptPayload(env["aesjson"]!!.jsonPrimitive.content, fixedDate)
+    assertTrue(""""seat_id":"501"""" in decrypted)
+    assertTrue(""""segment":"202"""" in decrypted)
+
+    // quickSelect 扁平响应解析（code=0 为成功，混合 Int/String total_num）
+    val qsJson = Json.parseToJsonElement(
+      """{
+        "code": 0,
+        "msg": "",
+        "data": {
+          "date": ["2026-12-19", "2026-12-20"],
+          "premises": [
+            {"id":"1","name":"图文信息中心","parentId":0,"topId":"1","total_num":2839,"free_num":2440,"sort":"0"},
+            {"id":"48","name":"杭州校区","parentId":0,"topId":"48","total_num":"276","free_num":267,"sort":"1"}
+          ],
+          "storey": [
+            {"id":"2","name":"一楼","parentId":"1","topId":"1","total_num":324,"free_num":236,"sort":"1"},
+            {"id":"49","name":"杭州校区-三楼","parentId":"48","topId":"48","total_num":"276","free_num":267,"sort":"1"}
+          ],
+          "area": [
+            {"id":"10","name":"新书畅阅空间","parentId":"2","topId":"1","total_num":"218","free_num":180,"nameMerge":"图文信息中心-一楼-新书畅阅空间"},
+            {"id":"47","name":"杭州校区三楼阅览区","parentId":"49","topId":"48","total_num":"276","free_num":267}
+          ]
+        }
+      }""".trimIndent(),
+    ).jsonObject
+    assertTrue(LibraryRepository.isApiSuccess(qsJson, expectedCode = 0))
+    assertFalse(LibraryRepository.isApiSuccess(qsJson, expectedCode = 1))
+    val qs = LibraryRepository.parseQuickSelect(qsJson)
+    assertEquals(2, qs.dates.size)
+    assertEquals(2, qs.tree.size)
+    assertEquals("新书畅阅空间", qs.tree[0].children[0].children[0].name)
+    assertEquals(180, qs.tree[0].children[0].children[0].freeCount)
+    assertEquals(276, qs.tree[1].totalCount)
+
+    // 鉴权失败时 server 返回 message 字段而非 msg
+    val unauthJson = Json.parseToJsonElement("""{"code":10001,"message":"您尚未登录"}""").jsonObject
+    assertEquals("您尚未登录", LibraryRepository.apiMessage(unauthJson))
+    assertEquals("您尚未登录 (code=10001)", LibraryRepository.apiErrorDetail(unauthJson, "获取开放日期失败"))
+
+    val blankErrJson = Json.parseToJsonElement("""{"code":0,"msg":""}""").jsonObject
+    assertEquals("获取开放日期失败 (code=0, keys=code,msg)", LibraryRepository.apiErrorDetail(blankErrJson, "获取开放日期失败"))
+
+    assertEquals("501", preview.seatId)
+    assertEquals("202", preview.segmentId)
+    val cancelEnv = LibraryRepository.buildSeatCancelEnvelope("7788", "bearerTOK")
+    assertEquals("7788", cancelEnv["id"]!!.jsonPrimitive.content)
+    assertEquals("bearerTOK", cancelEnv["authorization"]!!.jsonPrimitive.content)
+    assertFalse(cancelEnv.containsKey("aesjson"))
+  }
+
+  @Test
+  fun testLibrarySubmitAndCancelWireProtocolNoAutoRetry() {
+    val fixedDate = LocalDate.of(2026, 12, 19)
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    val confirmBodies = mutableListOf<String>()
+    val confirmAuthHeaders = mutableListOf<String?>()
+    val cancelBodies = mutableListOf<String>()
+    var confirmMode = "ok"
+
+    try {
+      server.createContext("/api/index/config") { ex ->
+        val raw = """{"code":1,"msg":"ok","data":""}""".toByteArray(Charsets.UTF_8)
+        ex.responseHeaders.add("Content-Type", "application/json")
+        ex.sendResponseHeaders(200, raw.size.toLong())
+        ex.responseBody.write(raw)
+        ex.close()
+      }
+      server.createContext("/api/cas/cas") { ex ->
+        ex.responseHeaders.add("Location", "http://127.0.0.1:${server.address.port}/h5/#/CAS?cas=MOCK_CAS_1")
+        ex.sendResponseHeaders(302, -1)
+        ex.close()
+      }
+      server.createContext("/h5/") { ex ->
+        val raw = "<html></html>".toByteArray(Charsets.UTF_8)
+        ex.sendResponseHeaders(200, raw.size.toLong())
+        ex.responseBody.write(raw)
+        ex.close()
+      }
+      server.createContext("/api/cas/user") { ex ->
+        val raw = """{"code":1,"msg":"ok","member":{"token":"TOK_LIB_9"}}""".toByteArray(Charsets.UTF_8)
+        ex.responseHeaders.add("Content-Type", "application/json")
+        ex.sendResponseHeaders(200, raw.size.toLong())
+        ex.responseBody.write(raw)
+        ex.close()
+      }
+      server.createContext("/api/Seat/confirm") { ex ->
+        confirmAuthHeaders.add(ex.requestHeaders.getFirst("authorization"))
+        confirmBodies.add(ex.requestBody.bufferedReader(Charsets.UTF_8).readText())
+        val resp = when (confirmMode) {
+          "unauth" -> """{"code":10001,"message":"您尚未登录"}"""
+          else -> """{"code":1,"msg":"预约成功"}"""
+        }.toByteArray(Charsets.UTF_8)
+        ex.responseHeaders.add("Content-Type", "application/json")
+        ex.sendResponseHeaders(200, resp.size.toLong())
+        ex.responseBody.write(resp)
+        ex.close()
+      }
+      server.createContext("/api/Space/cancel") { ex ->
+        cancelBodies.add(ex.requestBody.bufferedReader(Charsets.UTF_8).readText())
+        val resp = """{"code":1,"msg":"取消成功"}""".toByteArray(Charsets.UTF_8)
+        ex.responseHeaders.add("Content-Type", "application/json")
+        ex.sendResponseHeaders(200, resp.size.toLong())
+        ex.responseBody.write(resp)
+        ex.close()
+      }
+      server.start()
+
+      val mockPort = server.address.port
+      val client = CampusHttp.buildClient(CookieJar.NO_COOKIES).newBuilder()
+        .addInterceptor { chain ->
+          val orig = chain.request()
+          val path = orig.url.encodedPath
+          val mappedPath = when {
+            path.endsWith("/api/index/config") -> "/api/index/config"
+            path.endsWith("/api/cas/cas") -> "/api/cas/cas"
+            path.endsWith("/api/cas/user") -> "/api/cas/user"
+            path.endsWith("/api/Seat/confirm") -> "/api/Seat/confirm"
+            path.endsWith("/api/Space/cancel") -> "/api/Space/cancel"
+            path.endsWith("/h5/") -> "/h5/"
+            else -> path
+          }
+          val rewritten = orig.url.newBuilder()
+            .scheme("http")
+            .host("127.0.0.1")
+            .port(mockPort)
+            .encodedPath(mappedPath)
+            .build()
+          chain.proceed(orig.newBuilder().url(rewritten).build())
+        }
+        .build()
+
+      val repo = LibraryRepository(client)
+      val bookRes = kotlinx.coroutines.runBlocking { repo.submitSeatBooking("501", "202", fixedDate) }
+      assertTrue(bookRes.isSuccess)
+      assertEquals("预约成功", bookRes.getOrNull())
+      assertEquals(1, confirmBodies.size)
+      assertEquals("bearerTOK_LIB_9", confirmAuthHeaders[0])
+      val confirmObj = Json.parseToJsonElement(confirmBodies[0]).jsonObject
+      assertEquals("bearerTOK_LIB_9", confirmObj["authorization"]!!.jsonPrimitive.content)
+      val decrypted = LibraryRepository.decryptPayload(confirmObj["aesjson"]!!.jsonPrimitive.content, fixedDate)
+      assertEquals("""{"seat_id":"501","segment":"202"}""", decrypted)
+
+      val cancelRes = kotlinx.coroutines.runBlocking { repo.cancelSeatBooking("9901") }
+      assertTrue(cancelRes.isSuccess)
+      assertEquals("取消成功", cancelRes.getOrNull())
+      assertEquals(1, cancelBodies.size)
+      val cancelObj = Json.parseToJsonElement(cancelBodies[0]).jsonObject
+      assertEquals("9901", cancelObj["id"]!!.jsonPrimitive.content)
+      assertEquals("bearerTOK_LIB_9", cancelObj["authorization"]!!.jsonPrimitive.content)
+      assertFalse(cancelObj.containsKey("aesjson"))
+
+      // 鉴权过期时写接口不得自动重发，严格保持单次请求
+      confirmMode = "unauth"
+      val failRes = kotlinx.coroutines.runBlocking { repo.submitSeatBooking("501", "202", fixedDate) }
+      assertTrue(failRes.isFailure)
+      assertEquals(2, confirmBodies.size)
+      assertTrue(failRes.exceptionOrNull()?.message.orEmpty().contains("已过期"))
+    } finally {
+      server.stop(0)
+    }
   }
 }

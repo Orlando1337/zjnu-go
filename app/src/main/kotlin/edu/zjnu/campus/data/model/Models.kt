@@ -210,6 +210,78 @@ data class MyBookingRecord(
   val canCancel: Boolean = false,
 )
 
+// ==================== 图书馆空间预约模型（人工确认单笔预约与取消） ====================
+
+data class LibraryConfigInfo(
+  val title: String = "图书馆空间预约",
+  val startTime: String = "",
+  val endTime: String = "",
+  val closeTime: String = "",
+  val newOpenTime: String = "",
+  val cancelLimitMin: Int = -60,
+  val casUrl: String = "",
+)
+
+data class LibraryDateSegment(
+  val id: String,
+  val start: String,
+  val end: String,
+) {
+  val label: String get() = if (start.isNotBlank() && end.isNotBlank()) "$start–$end" else id
+}
+
+data class LibraryDateOption(
+  val day: String,
+  val shortLabel: String,
+  val tipLabel: String,
+  val segments: List<LibraryDateSegment> = emptyList(),
+)
+
+data class LibraryAreaNode(
+  val id: String,
+  val name: String,
+  val fullPathName: String = "",
+  val isValid: Boolean = true,
+  val freeCount: Int? = null,
+  val totalCount: Int? = null,
+  val statusCode: Int? = null, // 0=暂停预约 1=空余 2=约满
+  val children: List<LibraryAreaNode> = emptyList(),
+)
+
+data class LibrarySeatItem(
+  val id: String,
+  val name: String,
+  val status: Int, // 1=空闲 7=暂离 2/10/11=已预约 6/8/9=使用中 3/4/5=关闭
+  val statusLabel: String,
+  val inLabel: Boolean = true,
+) {
+  val isFree: Boolean get() = status == 1 && inLabel
+}
+
+data class LibrarySeatBooking(
+  val id: String,
+  val spaceName: String,
+  val seatName: String,
+  val day: String,
+  val startTime: String,
+  val endTime: String,
+  val statusCode: String,
+  val statusName: String,
+  val canCancelPreview: Boolean,
+)
+
+data class LibraryDryRunPreview(
+  val title: String,
+  val actionLabel: String,
+  val endpointUrl: String,
+  val summaryRows: List<Pair<String, String>>,
+  val plainJsonBody: String,
+  val encryptedJsonBody: String?,
+  val noteText: String,
+  val seatId: String = "",
+  val segmentId: String = "",
+)
+
 // ==================== 云更新模型 ====================
 
 @Serializable

@@ -14,6 +14,13 @@ import edu.zjnu.campus.data.model.GradeCourseFilter
 import edu.zjnu.campus.data.model.GradeItem
 import edu.zjnu.campus.data.model.GradeSnapshot
 import edu.zjnu.campus.data.model.GradeSubItem
+import edu.zjnu.campus.data.model.LibraryAreaNode
+import edu.zjnu.campus.data.model.LibraryConfigInfo
+import edu.zjnu.campus.data.model.LibraryDateOption
+import edu.zjnu.campus.data.model.LibraryDateSegment
+import edu.zjnu.campus.data.model.LibraryDryRunPreview
+import edu.zjnu.campus.data.model.LibrarySeatBooking
+import edu.zjnu.campus.data.model.LibrarySeatItem
 import edu.zjnu.campus.data.model.LoginOutcome
 import edu.zjnu.campus.data.model.MfaChallenge
 import edu.zjnu.campus.data.model.MyBookingRecord
@@ -41,6 +48,7 @@ enum class AppTab(val label: String) {
   SCHEDULE("课表"),
   GRADES("成绩"),
   VENUES("场馆"),
+  LIBRARY("空间"),
   ACCOUNT("账号"),
 }
 
@@ -91,6 +99,27 @@ data class CampusUiState(
   val isLoadingOrders: Boolean = false,
   val isCancelingOrder: Boolean = false,
 
+  // 图书馆空间预约状态（人工确认单笔预约与取消）
+  val showMyLibraryTab: Boolean = false,
+  val libraryConfig: LibraryConfigInfo? = null,
+  val libraryDates: List<LibraryDateOption> = emptyList(),
+  val selectedLibraryDate: LibraryDateOption? = null,
+  val libraryTree: List<LibraryAreaNode> = emptyList(),
+  val selectedLibraryBuilding: LibraryAreaNode? = null,
+  val selectedLibraryFloor: LibraryAreaNode? = null,
+  val selectedLibraryArea: LibraryAreaNode? = null,
+  val libraryAreaDates: List<LibraryDateOption> = emptyList(),
+  val selectedLibrarySegment: LibraryDateSegment? = null,
+  val librarySeats: List<LibrarySeatItem> = emptyList(),
+  val librarySeatNotice: String = "",
+  val libraryFreeOnly: Boolean = true,
+  val isLoadingLibrary: Boolean = false,
+  val libraryPreview: LibraryDryRunPreview? = null,
+  val isSubmittingLibraryOrder: Boolean = false,
+  val myLibraryBookings: List<LibrarySeatBooking> = emptyList(),
+  val isLoadingLibraryOrders: Boolean = false,
+  val isCancelingLibraryOrder: Boolean = false,
+
   // 云更新状态
   val currentVersionCode: Int = 0,
   val currentVersionName: String = "",
@@ -108,6 +137,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
   private val scheduleRepo = container.scheduleRepository
   private val gradeRepo = container.gradeRepository
   private val tycgRepo = container.tycgRepository
+  private val libraryRepo = container.libraryRepository
   private val updateRepo = container.updateRepository
 
   private val themePrefs = application.getSharedPreferences("zjnu_theme_prefs", Context.MODE_PRIVATE)
@@ -168,6 +198,10 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
         if (_ui.value.showMyBookingsTab) loadMyBookings()
         else if (_ui.value.venues.isEmpty()) loadVenues()
       }
+      AppTab.LIBRARY -> if (_ui.value.isLoggedIn) {
+        if (_ui.value.showMyLibraryTab) loadMyLibraryBookings()
+        else if (_ui.value.libraryTree.isEmpty()) loadLibraryHome()
+      }
       else -> Unit
     }
   }
@@ -184,6 +218,10 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
 
   fun clearSnackbar() {
     _ui.update { it.copy(snackbarMessage = null) }
+  }
+
+  fun showToast(message: String) {
+    notify(message)
   }
 
   fun setThemeMode(mode: ThemeMode) {
@@ -352,6 +390,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
   fun logout(resetDeviceBfp: Boolean = false) {
     authRepo.clearSession(resetDeviceBfp)
     tycgRepo.clearToken()
+    libraryRepo.clearToken()
     gradeRepo.clearSessionCache()
     val bfp = container.cookieJar.getOrCreateDeviceBfp(reset = false)
     _ui.update {
@@ -362,6 +401,18 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
         daySchedule = null,
         selectedCells = emptyList(),
         myBookings = emptyList(),
+        libraryTree = emptyList(),
+        libraryDates = emptyList(),
+        libraryAreaDates = emptyList(),
+        librarySeats = emptyList(),
+        librarySeatNotice = "",
+        selectedLibraryBuilding = null,
+        selectedLibraryFloor = null,
+        selectedLibraryArea = null,
+        selectedLibraryDate = null,
+        selectedLibrarySegment = null,
+        libraryPreview = null,
+        myLibraryBookings = emptyList(),
         gradeDetailsById = emptyMap(),
         loadingGradeDetailId = null,
         gradeDetailError = null,
@@ -697,6 +748,365 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
         onFailure = { e ->
           _ui.update { it.copy(isCancelingOrder = false) }
           notify("退场失败：${e.message}")
+        },
+      )
+    }
+  }
+
+  // ==================== 图书馆空间预约（人工确认单笔预约与取消） ====================
+
+  fun setLibrarySubTab(showBookings: Boolean) {
+    _ui.update { it.copy(showMyLibraryTab = showBookings) }
+    if (!_ui.value.isLoggedIn) return
+    if (showBookings) {
+      loadMyLibraryBookings()
+    } else if (_ui.value.libraryTree.isEmpty()) {
+      loadLibraryHome()
+    }
+  }
+
+  fun loadLibraryHome() {
+    if (_ui.value.isLoadingLibrary) return
+    viewModelScope.launch {
+      _ui.update { it.copy(isLoadingLibrary = true, librarySeatNotice = "") }
+      val cfg = libraryRepo.getConfig().getOrNull()
+      libraryRepo.getQuickSelect().fold(
+        onSuccess = { qs ->
+          val chosenDate = _ui.value.selectedLibraryDate?.let { prev ->
+            qs.dates.firstOrNull { it.day == prev.day }
+          } ?: qs.dates.firstOrNull()
+          val prevB = _ui.value.selectedLibraryBuilding
+          val chosenB = prevB?.let { p -> qs.tree.firstOrNull { it.id == p.id } } ?: qs.tree.firstOrNull()
+          val (chosenF, chosenA) = resolveFloorAndArea(
+            building = chosenB,
+            preferredFloorId = _ui.value.selectedLibraryFloor?.id,
+            preferredAreaId = _ui.value.selectedLibraryArea?.id,
+          )
+          _ui.update {
+            it.copy(
+              libraryConfig = cfg ?: it.libraryConfig,
+              libraryDates = qs.dates,
+              selectedLibraryDate = chosenDate,
+              libraryTree = qs.tree,
+              selectedLibraryBuilding = chosenB,
+              selectedLibraryFloor = chosenF,
+              selectedLibraryArea = chosenA,
+              librarySeats = emptyList(),
+              librarySeatNotice = "",
+            )
+          }
+          if (chosenA != null) {
+            loadLibraryAreaDatesAndSeats(chosenA, chosenDate?.day)
+          } else {
+            _ui.update { it.copy(isLoadingLibrary = false, librarySeatNotice = "暂无开放的阅览区域") }
+          }
+        },
+        onFailure = { e ->
+          _ui.update {
+            it.copy(
+              libraryConfig = cfg ?: it.libraryConfig,
+              isLoadingLibrary = false,
+              librarySeatNotice = e.message.orEmpty(),
+            )
+          }
+          notify("读取图书馆空间列表失败：${e.message}")
+        },
+      )
+    }
+  }
+
+  fun selectLibraryDate(date: LibraryDateOption) {
+    _ui.update {
+      it.copy(
+        selectedLibraryDate = date,
+        librarySeats = emptyList(),
+        librarySeatNotice = "",
+        isLoadingLibrary = true,
+      )
+    }
+    viewModelScope.launch {
+      loadLibraryTreeForDate(date.day)
+    }
+  }
+
+  private suspend fun loadLibraryTreeForDate(day: String?) {
+    libraryRepo.getQuickSelect(day).fold(
+      onSuccess = { qs ->
+        val tree = qs.tree
+        val prevB = _ui.value.selectedLibraryBuilding
+        val chosenB = prevB?.let { p -> tree.firstOrNull { it.id == p.id } } ?: tree.firstOrNull()
+        val (chosenF, chosenA) = resolveFloorAndArea(
+          building = chosenB,
+          preferredFloorId = _ui.value.selectedLibraryFloor?.id,
+          preferredAreaId = _ui.value.selectedLibraryArea?.id,
+        )
+        _ui.update {
+          it.copy(
+            libraryDates = qs.dates.ifEmpty { it.libraryDates },
+            libraryTree = tree,
+            selectedLibraryBuilding = chosenB,
+            selectedLibraryFloor = chosenF,
+            selectedLibraryArea = chosenA,
+            libraryAreaDates = emptyList(),
+            selectedLibrarySegment = null,
+            librarySeats = emptyList(),
+            librarySeatNotice = "",
+          )
+        }
+        if (chosenA != null) {
+          loadLibraryAreaDatesAndSeats(chosenA, day)
+        } else {
+          _ui.update { it.copy(isLoadingLibrary = false, librarySeatNotice = "该日期暂无开放区域") }
+        }
+      },
+      onFailure = { e ->
+        _ui.update { it.copy(isLoadingLibrary = false, librarySeatNotice = e.message.orEmpty()) }
+        notify("读取图书馆空间树失败：${e.message}")
+      },
+    )
+  }
+
+  private fun resolveFloorAndArea(
+    building: LibraryAreaNode?,
+    preferredFloorId: String? = null,
+    preferredAreaId: String? = null,
+  ): Pair<LibraryAreaNode?, LibraryAreaNode?> {
+    if (building == null) return null to null
+    val level2 = building.children
+    if (level2.isEmpty()) return null to building
+    val hasThirdLevel = level2.any { it.children.isNotEmpty() }
+    if (!hasThirdLevel) {
+      val area = preferredAreaId?.let { id -> level2.firstOrNull { it.id == id } }
+        ?: level2.firstOrNull { it.isValid }
+        ?: level2.firstOrNull()
+      return null to area
+    }
+    val floor = preferredFloorId?.let { id -> level2.firstOrNull { it.id == id } }
+      ?: level2.firstOrNull { it.isValid && it.children.any { c -> c.isValid } }
+      ?: level2.firstOrNull { it.isValid }
+      ?: level2.firstOrNull()
+    val area = preferredAreaId?.let { id -> floor?.children?.firstOrNull { it.id == id } }
+      ?: floor?.children?.firstOrNull { it.isValid }
+      ?: floor?.children?.firstOrNull()
+    return floor to area
+  }
+
+  fun selectLibraryBuilding(building: LibraryAreaNode) {
+    val (floor, area) = resolveFloorAndArea(building)
+    _ui.update {
+      it.copy(
+        selectedLibraryBuilding = building,
+        selectedLibraryFloor = floor,
+        selectedLibraryArea = area,
+        librarySeats = emptyList(),
+        isLoadingLibrary = area != null,
+      )
+    }
+    if (area != null) {
+      viewModelScope.launch {
+        loadLibraryAreaDatesAndSeats(area, _ui.value.selectedLibraryDate?.day)
+      }
+    }
+  }
+
+  fun selectLibraryFloor(floor: LibraryAreaNode) {
+    val area = floor.children.firstOrNull { it.isValid } ?: floor.children.firstOrNull() ?: floor
+    _ui.update {
+      it.copy(
+        selectedLibraryFloor = floor,
+        selectedLibraryArea = area,
+        librarySeats = emptyList(),
+        isLoadingLibrary = true,
+      )
+    }
+    viewModelScope.launch {
+      loadLibraryAreaDatesAndSeats(area, _ui.value.selectedLibraryDate?.day)
+    }
+  }
+
+  fun selectLibraryArea(area: LibraryAreaNode) {
+    _ui.update { it.copy(selectedLibraryArea = area, librarySeats = emptyList(), isLoadingLibrary = true) }
+    viewModelScope.launch {
+      loadLibraryAreaDatesAndSeats(area, _ui.value.selectedLibraryDate?.day)
+    }
+  }
+
+  fun selectLibrarySegment(segment: LibraryDateSegment) {
+    val area = _ui.value.selectedLibraryArea ?: return
+    val day = _ui.value.selectedLibraryDate?.day ?: return
+    _ui.update { it.copy(selectedLibrarySegment = segment, librarySeats = emptyList(), isLoadingLibrary = true) }
+    viewModelScope.launch {
+      loadSeatsForSelection(area, day, segment)
+    }
+  }
+
+  fun refreshCurrentLibrary() {
+    if (_ui.value.showMyLibraryTab) {
+      loadMyLibraryBookings()
+      return
+    }
+    val area = _ui.value.selectedLibraryArea
+    val day = _ui.value.selectedLibraryDate?.day
+    val seg = _ui.value.selectedLibrarySegment
+    if (area != null && day != null && seg != null) {
+      _ui.update { it.copy(isLoadingLibrary = true) }
+      viewModelScope.launch {
+        loadSeatsForSelection(area, day, seg)
+      }
+    } else {
+      loadLibraryHome()
+    }
+  }
+
+  private suspend fun loadLibraryAreaDatesAndSeats(area: LibraryAreaNode, targetDay: String?) {
+    libraryRepo.getDates(area.id).fold(
+      onSuccess = { areaDates ->
+        val matchedDate = areaDates.firstOrNull { it.day == targetDay } ?: areaDates.firstOrNull()
+        val chosenSeg = matchedDate?.segments?.firstOrNull { it.id == _ui.value.selectedLibrarySegment?.id }
+          ?: matchedDate?.segments?.firstOrNull()
+        _ui.update {
+          it.copy(
+            libraryAreaDates = areaDates,
+            selectedLibraryDate = matchedDate ?: it.selectedLibraryDate,
+            selectedLibrarySegment = chosenSeg,
+            isLoggedIn = true,
+          )
+        }
+        if (matchedDate != null && chosenSeg != null) {
+          loadSeatsForSelection(area, matchedDate.day, chosenSeg)
+        } else {
+          _ui.update {
+            it.copy(
+              isLoadingLibrary = false,
+              librarySeats = emptyList(),
+              librarySeatNotice = "该区域当前暂无可约时段（可切换其他区域或次日开放后重试）",
+            )
+          }
+        }
+      },
+      onFailure = { e ->
+        val msg = e.message.orEmpty().ifBlank { "读取区域可约时段失败" }
+        _ui.update {
+          it.copy(
+            isLoadingLibrary = false,
+            librarySeats = emptyList(),
+            librarySeatNotice = "获取座位明细失败：$msg",
+          )
+        }
+        notify("读取区域可约时段失败：$msg")
+      },
+    )
+  }
+
+  private suspend fun loadSeatsForSelection(area: LibraryAreaNode, day: String, segment: LibraryDateSegment) {
+    libraryRepo.getSeats(area.id, day, segment).fold(
+      onSuccess = { seats ->
+        _ui.update {
+          it.copy(
+            librarySeats = seats,
+            librarySeatNotice = "",
+            isLoadingLibrary = false,
+            isLoggedIn = true,
+          )
+        }
+      },
+      onFailure = { e ->
+        val msg = e.message.orEmpty().ifBlank { "读取座位状态失败" }
+        _ui.update {
+          it.copy(
+            isLoadingLibrary = false,
+            librarySeatNotice = "读取座位状态失败：$msg",
+          )
+        }
+        notify("读取座位状态失败：$msg")
+      },
+    )
+  }
+
+  fun toggleLibraryFreeOnly(freeOnly: Boolean) {
+    _ui.update { it.copy(libraryFreeOnly = freeOnly) }
+  }
+
+  fun openLibrarySeatDryRun(seat: LibrarySeatItem) {
+    val area = _ui.value.selectedLibraryArea ?: return
+    val date = _ui.value.selectedLibraryDate ?: return
+    val seg = _ui.value.selectedLibrarySegment ?: return
+    val preview = libraryRepo.buildSeatBookingDryRun(
+      buildingName = _ui.value.selectedLibraryBuilding?.name.orEmpty(),
+      floorName = _ui.value.selectedLibraryFloor?.name.orEmpty(),
+      area = area,
+      date = date,
+      segment = seg,
+      seat = seat,
+    )
+    _ui.update { it.copy(libraryPreview = preview) }
+  }
+
+  fun confirmAndSubmitLibrarySeat() {
+    if (_ui.value.isSubmittingLibraryOrder) return
+    val preview = _ui.value.libraryPreview ?: return
+    if (preview.seatId.isBlank() || preview.segmentId.isBlank()) {
+      notify("缺少座位或时段参数，请重新选择")
+      return
+    }
+    viewModelScope.launch {
+      _ui.update { it.copy(isSubmittingLibraryOrder = true) }
+      libraryRepo.submitSeatBooking(preview.seatId, preview.segmentId).fold(
+        onSuccess = { msg ->
+          _ui.update { it.copy(isSubmittingLibraryOrder = false, libraryPreview = null) }
+          notify(msg)
+          loadMyLibraryBookings()
+          refreshCurrentLibrary()
+        },
+        onFailure = { e ->
+          _ui.update { it.copy(isSubmittingLibraryOrder = false) }
+          notify("座位预约失败：${e.message}")
+        },
+      )
+    }
+  }
+
+  fun cancelLibraryBooking(booking: LibrarySeatBooking, onSuccessDismiss: () -> Unit) {
+    if (_ui.value.isCancelingLibraryOrder) return
+    viewModelScope.launch {
+      _ui.update { it.copy(isCancelingLibraryOrder = true) }
+      libraryRepo.cancelSeatBooking(booking.id).fold(
+        onSuccess = { msg ->
+          _ui.update { it.copy(isCancelingLibraryOrder = false) }
+          onSuccessDismiss()
+          notify(msg)
+          loadMyLibraryBookings()
+          if (
+            !_ui.value.showMyLibraryTab &&
+            _ui.value.selectedLibraryArea != null &&
+            _ui.value.selectedLibraryDate != null &&
+            _ui.value.selectedLibrarySegment != null
+          ) {
+            refreshCurrentLibrary()
+          }
+        },
+        onFailure = { e ->
+          _ui.update { it.copy(isCancelingLibraryOrder = false) }
+          notify("取消座位失败：${e.message}")
+        },
+      )
+    }
+  }
+
+  fun dismissLibraryPreview() {
+    _ui.update { it.copy(libraryPreview = null) }
+  }
+
+  fun loadMyLibraryBookings() {
+    viewModelScope.launch {
+      _ui.update { it.copy(isLoadingLibraryOrders = true) }
+      libraryRepo.getMySeatBookings().fold(
+        onSuccess = { list ->
+          _ui.update { it.copy(myLibraryBookings = list, isLoadingLibraryOrders = false, isLoggedIn = true) }
+        },
+        onFailure = { e ->
+          _ui.update { it.copy(isLoadingLibraryOrders = false) }
+          notify("读取我的座位预约失败：${e.message}")
         },
       )
     }
