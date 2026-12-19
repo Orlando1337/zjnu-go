@@ -1,5 +1,6 @@
 package edu.zjnu.campus.ui.screens
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -24,7 +25,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,12 +44,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import edu.zjnu.campus.R
 import edu.zjnu.campus.ui.CampusUiState
 import edu.zjnu.campus.ui.CampusViewModel
 import edu.zjnu.campus.ui.components.FluidCard
@@ -131,17 +135,26 @@ fun LoginScreen(
       ) {
         Box(
           modifier = Modifier
-            .size(62.dp)
+            .size(66.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(p.accentSoft)
-            .border(0.5.dp, p.accent.copy(alpha = 0.35f), RoundedCornerShape(18.dp)),
+            .border(0.5.dp, p.hairlineStrong, RoundedCornerShape(18.dp)),
           contentAlignment = Alignment.Center,
         ) {
-          Icon(
-            imageVector = Icons.Default.School,
+          Image(
+            painter = painterResource(id = R.drawable.ic_launcher_background),
             contentDescription = null,
-            modifier = Modifier.size(30.dp),
-            tint = p.accentInk,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+          )
+          Image(
+            painter = painterResource(id = R.drawable.ic_launcher_foreground),
+            contentDescription = "浙师大助手",
+            modifier = Modifier
+              .fillMaxSize()
+              .graphicsLayer {
+                scaleX = 1.42f
+                scaleY = 1.42f
+              },
           )
         }
         Column(

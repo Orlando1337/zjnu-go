@@ -116,7 +116,11 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
   val ui: StateFlow<CampusUiState> = _ui.asStateFlow()
 
   private var cooldownJob: Job? = null
+  private var updateCheckJob: Job? = null
   private var updateDownloadJob: Job? = null
+  private var lastAutoPromptedVersionCode: Int? = null
+  private var lastManualCheckClickMs: Long = 0L
+  private var autoLaunchedInstallerVersionCode: Int? = null
 
   init {
     val hasSavedSession = container.cookieJar.hasAnyCookies()
@@ -531,7 +535,12 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
       _ui.update { it.copy(isLoadingVenues = true) }
       tycgRepo.listVenues().fold(
         onSuccess = { list ->
-          val chosen = _ui.value.selectedVenue?.takeIf { prev -> list.any { it.id == prev.id } } ?: list.firstOrNull()
+          val chosen = _ui.value.selectedVenue?.takeIf { prev -> list.any { it.id == prev.id } }
+            ?: list.minByOrNull {
+              edu.zjnu.campus.ui.components.sportCategorySortIndex(
+                edu.zjnu.campus.ui.components.sportCategoryLabel(it.name),
+              )
+            }
           _ui.update { it.copy(venues = list, selectedVenue = chosen, isLoadingVenues = false, isLoggedIn = true) }
           if (chosen != null) {
             selectVenue(chosen)
@@ -543,6 +552,17 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
         },
       )
     }
+  }
+
+  fun selectSportCategory(category: String) {
+    val currentVenue = _ui.value.selectedVenue
+    if (currentVenue != null && edu.zjnu.campus.ui.components.sportCategoryLabel(currentVenue.name) == category) {
+      return
+    }
+    val target = _ui.value.venues.firstOrNull {
+      edu.zjnu.campus.ui.components.sportCategoryLabel(it.name) == category
+    } ?: return
+    selectVenue(target)
   }
 
   fun selectVenue(venue: VenueInfo) {
@@ -711,35 +731,69 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun checkForUpdate(silent: Boolean = false) {
-    if (_ui.value.isCheckingUpdate) return
-    viewModelScope.launch {
-      _ui.update { it.copy(isCheckingUpdate = true) }
-      updateRepo.checkForUpdate().fold(
-        onSuccess = { result ->
-          _ui.update { it.copy(isCheckingUpdate = false) }
-          if (result.hasUpdate) {
-            _ui.update {
-              it.copy(
-                availableUpdate = result,
-                updateDownloadState = UpdateDownloadState.Idle,
-              )
-            }
-          } else if (!silent) {
-            notify("当前已是最新版本 v${result.currentVersionName} (build ${result.currentVersionCode})")
-          }
-        },
-        onFailure = { e ->
-          _ui.update { it.copy(isCheckingUpdate = false) }
-          if (!silent) {
-            notify(e.message ?: "检查更新失败")
-          }
-        },
-      )
+    val nowMs = android.os.SystemClock.elapsedRealtime()
+    if (!silent) {
+      if (nowMs - lastManualCheckClickMs < 600L) return
+      lastManualCheckClickMs = nowMs
     }
+    if (_ui.value.availableUpdate != null) return
+    if (updateCheckJob?.isActive == true || _ui.value.isCheckingUpdate) return
+
+    // 同步置位 checking，彻底避免首帧并发点击或启动静默检查与手动检查竞态双弹
+    _ui.update { it.copy(isCheckingUpdate = true) }
+    updateCheckJob = viewModelScope.launch {
+      try {
+        updateRepo.checkForUpdate().fold(
+          onSuccess = { result ->
+            if (result.hasUpdate) {
+              val skipSilentRepeat = silent && lastAutoPromptedVersionCode == result.latest.versionCode
+              if (!skipSilentRepeat) {
+                if (silent) {
+                  lastAutoPromptedVersionCode = result.latest.versionCode
+                }
+                _ui.update { cur ->
+                  if (cur.availableUpdate != null) {
+                    cur.copy(isCheckingUpdate = false)
+                  } else {
+                    cur.copy(
+                      isCheckingUpdate = false,
+                      availableUpdate = result,
+                      updateDownloadState = UpdateDownloadState.Idle,
+                    )
+                  }
+                }
+              } else {
+                _ui.update { it.copy(isCheckingUpdate = false) }
+              }
+            } else {
+              _ui.update { it.copy(isCheckingUpdate = false) }
+              if (!silent) {
+                notify("当前已是最新版本 v${result.currentVersionName}")
+              }
+            }
+          },
+          onFailure = { e ->
+            _ui.update { it.copy(isCheckingUpdate = false) }
+            if (!silent) {
+              notify(e.message ?: "检查更新失败")
+            }
+          },
+        )
+      } finally {
+        _ui.update { if (it.isCheckingUpdate) it.copy(isCheckingUpdate = false) else it }
+      }
+    }
+  }
+
+  fun consumeAutoLaunchInstaller(versionCode: Int): Boolean {
+    if (autoLaunchedInstallerVersionCode == versionCode) return false
+    autoLaunchedInstallerVersionCode = versionCode
+    return true
   }
 
   fun startDownloadUpdate() {
     val target = _ui.value.availableUpdate ?: return
+    autoLaunchedInstallerVersionCode = null
     updateDownloadJob?.cancel()
     updateDownloadJob = viewModelScope.launch {
       _ui.update {
@@ -788,6 +842,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
   fun dismissUpdateDialog() {
     updateDownloadJob?.cancel()
     updateDownloadJob = null
+    autoLaunchedInstallerVersionCode = null
     _ui.update {
       it.copy(availableUpdate = null, updateDownloadState = UpdateDownloadState.Idle)
     }

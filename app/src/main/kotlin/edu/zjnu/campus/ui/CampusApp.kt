@@ -29,8 +29,10 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +55,7 @@ import edu.zjnu.campus.ui.screens.ScheduleScreen
 import edu.zjnu.campus.ui.screens.VenuesScreen
 import edu.zjnu.campus.ui.theme.CampusTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun CampusApp(vm: CampusViewModel = viewModel()) {
@@ -110,11 +113,13 @@ fun CampusApp(vm: CampusViewModel = viewModel()) {
   }
 
   ui.availableUpdate?.let { update ->
-    CloudUpdateSheet(
-      update = update,
-      downloadState = ui.updateDownloadState,
-      vm = vm,
-    )
+    key(update.latest.versionCode) {
+      CloudUpdateSheet(
+        update = update,
+        downloadState = ui.updateDownloadState,
+        vm = vm,
+      )
+    }
   }
 }
 
@@ -127,8 +132,10 @@ private fun CloudUpdateSheet(
 ) {
   val p = CampusTheme.palette
   val context = LocalContext.current
-  var autoLaunchedPath by remember(update.latest.versionCode) { mutableStateOf<String?>(null) }
-  var needInstallPermissionHint by remember(update.latest.versionCode) { mutableStateOf(false) }
+  val scope = rememberCoroutineScope()
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  var isDismissing by remember { mutableStateOf(false) }
+  var needInstallPermissionHint by remember { mutableStateOf(false) }
 
   fun triggerInstall(apkPath: String) {
     if (!vm.canInstallPackages()) {
@@ -140,10 +147,23 @@ private fun CloudUpdateSheet(
     context.startActivity(vm.createInstallApkIntent(apkPath))
   }
 
-  if (downloadState is UpdateDownloadState.ReadyToInstall && autoLaunchedPath != downloadState.apkPath) {
+  fun dismissSmoothly() {
+    if (isDismissing) return
+    isDismissing = true
+    scope.launch {
+      try {
+        sheetState.hide()
+      } finally {
+        vm.dismissUpdateDialog()
+      }
+    }
+  }
+
+  if (downloadState is UpdateDownloadState.ReadyToInstall) {
     LaunchedEffect(downloadState.apkPath) {
-      autoLaunchedPath = downloadState.apkPath
-      triggerInstall(downloadState.apkPath)
+      if (vm.consumeAutoLaunchInstaller(update.latest.versionCode)) {
+        triggerInstall(downloadState.apkPath)
+      }
     }
   }
 
@@ -156,11 +176,12 @@ private fun CloudUpdateSheet(
 
   ModalBottomSheet(
     onDismissRequest = {
-      if (!isBusy && !update.latest.forceUpdate) {
+      if (!isBusy && !update.latest.forceUpdate && !isDismissing) {
+        isDismissing = true
         vm.dismissUpdateDialog()
       }
     },
-    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    sheetState = sheetState,
     containerColor = p.sheetBg,
     contentColor = p.ink,
   ) {
@@ -173,7 +194,7 @@ private fun CloudUpdateSheet(
     ) {
       Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         val metaLine = buildString {
-          append("v${update.currentVersionName} (${update.currentVersionCode}) → v${update.latest.versionName} (${update.latest.versionCode})")
+          append("v${update.currentVersionName} → v${update.latest.versionName}")
           if (sizeMb.isNotEmpty()) append(" · $sizeMb")
           append(" · ${update.manifestSourceLabel}")
         }
@@ -281,7 +302,8 @@ private fun CloudUpdateSheet(
         if (!isBusy && !update.latest.forceUpdate) {
           FluidSecondaryButton(
             text = "暂不更新",
-            onClick = { vm.dismissUpdateDialog() },
+            onClick = { dismissSmoothly() },
+            enabled = !isDismissing,
             modifier = Modifier.weight(1f),
           )
         }

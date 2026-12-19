@@ -119,15 +119,17 @@ val TableTennisIcon: ImageVector by lazy {
   }.build()
 }
 
-fun sportIconForVenue(name: String): ImageVector = when {
-  "羽毛球" in name -> BadmintonIcon
-  "乒乓" in name -> TableTennisIcon
-  "网球" in name -> Icons.Rounded.SportsTennis
-  "排球" in name -> Icons.Rounded.SportsVolleyball
-  "篮球" in name -> Icons.Rounded.SportsBasketball
-  "足球" in name -> Icons.Rounded.SportsSoccer
-  "游泳" in name -> Icons.Rounded.Pool
-  "健身" in name || "体能" in name -> Icons.Rounded.FitnessCenter
+fun sportIconForVenue(name: String): ImageVector = sportIconForCategory(sportCategoryLabel(name))
+
+fun sportIconForCategory(category: String): ImageVector = when (category) {
+  "羽毛球" -> BadmintonIcon
+  "乒乓球" -> TableTennisIcon
+  "网球" -> Icons.Rounded.SportsTennis
+  "排球" -> Icons.Rounded.SportsVolleyball
+  "篮球" -> Icons.Rounded.SportsBasketball
+  "足球" -> Icons.Rounded.SportsSoccer
+  "游泳" -> Icons.Rounded.Pool
+  "健身" -> Icons.Rounded.FitnessCenter
   else -> Icons.Rounded.Stadium
 }
 
@@ -140,5 +142,10 @@ fun sportCategoryLabel(name: String): String = when {
   "足球" in name -> "足球"
   "游泳" in name -> "游泳"
   "健身" in name || "体能" in name -> "健身"
-  else -> "运动场馆"
+  else -> "其他"
 }
+
+private val SPORT_ORDER = listOf("羽毛球", "网球", "乒乓球", "排球", "篮球", "足球", "游泳", "健身", "其他")
+
+fun sportCategorySortIndex(category: String): Int =
+  SPORT_ORDER.indexOf(category).let { if (it >= 0) it else SPORT_ORDER.size }

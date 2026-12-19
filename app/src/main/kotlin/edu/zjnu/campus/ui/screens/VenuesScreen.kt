@@ -76,6 +76,8 @@ import edu.zjnu.campus.ui.components.FluidSwitch
 import edu.zjnu.campus.ui.components.StatusDot
 import edu.zjnu.campus.ui.components.fluidClickable
 import edu.zjnu.campus.ui.components.sportCategoryLabel
+import edu.zjnu.campus.ui.components.sportCategorySortIndex
+import edu.zjnu.campus.ui.components.sportIconForCategory
 import edu.zjnu.campus.ui.components.sportIconForVenue
 import edu.zjnu.campus.ui.theme.CampusTheme
 
@@ -542,6 +544,19 @@ private fun VenueAvailabilitySection(
       }
     }
     else -> {
+      val venuesBySport = remember(ui.venues) {
+        ui.venues
+          .groupBy { sportCategoryLabel(it.name) }
+          .entries
+          .sortedBy { sportCategorySortIndex(it.key) }
+      }
+      val activeSport = remember(ui.selectedVenue, day.venue, venuesBySport) {
+        val curName = (ui.selectedVenue ?: day.venue).name
+        sportCategoryLabel(curName)
+      }
+      val matchingVenues = remember(venuesBySport, activeSport) {
+        venuesBySport.firstOrNull { it.key == activeSport }?.value.orEmpty()
+      }
       val freeSlots = day.slots.filter { it.freeCourts.isNotEmpty() }
       LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -553,77 +568,91 @@ private fun VenueAvailabilitySection(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        // 1. 带运动图标的场馆切换栏
-        if (ui.venues.isNotEmpty()) {
-          item(key = "venue_selector") {
+        // 1. 第一级：运动种类选择（羽毛球 / 网球 / 乒乓球 / 排球…）
+        if (venuesBySport.isNotEmpty()) {
+          item(key = "sport_category_selector") {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              items(ui.venues, key = { it.id }) { venue ->
+              items(venuesBySport, key = { it.key }) { (category, _) ->
                 FluidPillChip(
-                  label = venue.name,
-                  leadingIcon = sportIconForVenue(venue.name),
-                  selected = ui.selectedVenue?.id == venue.id,
-                  onClick = { vm.selectVenue(venue) },
+                  label = category,
+                  leadingIcon = sportIconForCategory(category),
+                  selected = category == activeSport,
+                  onClick = { vm.selectSportCategory(category) },
                 )
               }
             }
           }
         }
 
-        // 2. 当前场馆名片 + 日期切换（仅展示运动图标、场地名称、日期与限额，不显示价格）
+        // 2. 第二级：选择该运动对应的具体场馆 + 日期切换（无价格展示）
         item(key = "venue_banner") {
           FluidCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
               ) {
-                Box(
-                  modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(p.accentSoft),
-                  contentAlignment = Alignment.Center,
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                   Icon(
-                    imageVector = sportIconForVenue(day.venue.name),
+                    imageVector = sportIconForCategory(activeSport),
                     contentDescription = null,
-                    modifier = Modifier.size(21.dp),
+                    modifier = Modifier.size(18.dp),
                     tint = p.accentInk,
                   )
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                   Text(
-                    text = day.venue.name,
-                    style = MaterialTheme.typography.titleMedium,
+                    text = "选择${activeSport}场馆",
+                    style = MaterialTheme.typography.titleSmall,
                     color = p.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                   )
-                  Text(
-                    text = "${sportCategoryLabel(day.venue.name)} · 共 ${day.totalFields} 片场地 · 限 ${day.maxCourts} 片 ${day.maxSlotsPerCourt} 时段",
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                    color = p.muted,
+                }
+                Text(
+                  text = "${matchingVenues.size} 个场馆",
+                  style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                  color = p.muted,
+                )
+              }
+
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                matchingVenues.forEach { venue ->
+                  FluidPillChip(
+                    label = venue.name,
+                    selected = ui.selectedVenue?.id == venue.id,
+                    accentStyle = true,
+                    onClick = { vm.selectVenue(venue) },
                   )
                 }
               }
 
-              if (ui.venueDates.isNotEmpty()) {
-                HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
+              HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                   ui.venueDates.forEach { d ->
                     FluidPillChip(
                       label = "${d.shortLabel} ${d.week}",
                       selected = ui.selectedDate?.date == d.date,
-                      accentStyle = true,
                       onClick = { vm.selectVenueDate(d) },
                     )
                   }
                 }
+                Text(
+                  text = "共 ${day.totalFields} 片 · 限 ${day.maxCourts} 片 ${day.maxSlotsPerCourt} 时段",
+                  style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                  color = p.muted,
+                  textAlign = TextAlign.End,
+                  modifier = Modifier.padding(start = 8.dp),
+                )
               }
             }
           }

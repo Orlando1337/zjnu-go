@@ -236,7 +236,7 @@ fun AccountScreen(
       }
 
       Text(
-        text = "浙师大助手 v${ui.currentVersionName} (${ui.currentVersionCode})",
+        text = "浙师大助手 v${ui.currentVersionName}",
         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
         color = p.muted,
         textAlign = TextAlign.Center,
