@@ -3,13 +3,17 @@ package edu.zjnu.campus.ui
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.provider.CalendarContract
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import edu.zjnu.campus.core.AppContainer
+import edu.zjnu.campus.data.ExamRepository
 import edu.zjnu.campus.data.GradeRepository
 import edu.zjnu.campus.data.ScheduleRepository
 import edu.zjnu.campus.ui.theme.ThemeMode
+import edu.zjnu.campus.data.model.ExamItem
+import edu.zjnu.campus.data.model.ExamSnapshot
 import edu.zjnu.campus.data.model.GradeCourseFilter
 import edu.zjnu.campus.data.model.GradeItem
 import edu.zjnu.campus.data.model.GradeSnapshot
@@ -36,6 +40,10 @@ import edu.zjnu.campus.data.model.VenueDaySchedule
 import edu.zjnu.campus.data.model.VenueInfo
 import edu.zjnu.campus.worker.ScheduleSyncWorker
 import java.io.File
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,6 +58,12 @@ enum class AppTab(val label: String) {
   VENUES("场馆"),
   LIBRARY("空间"),
   ACCOUNT("账号"),
+}
+
+enum class ScheduleViewMode {
+  WEEKLY,
+  TODAY,
+  EXAMS,
 }
 
 data class CampusUiState(
@@ -70,10 +84,14 @@ data class CampusUiState(
   val schedule: ScheduleSnapshot? = null,
   val isSyncingSchedule: Boolean = false,
   val selectedWeek: Int = 1,
-  val showTodayOnly: Boolean = false,
+  val scheduleViewMode: ScheduleViewMode = ScheduleViewMode.WEEKLY,
   val autoSyncEnabled: Boolean = true,
   val termStartDate: String = ScheduleRepository.defaultTermStartDate(),
   val semesterOptions: List<SemesterOption> = ScheduleRepository.availableSemesters(),
+
+  // 考试安排状态
+  val exams: ExamSnapshot? = null,
+  val isSyncingExams: Boolean = false,
 
   // 成绩与绩点状态
   val grades: GradeSnapshot? = null,
@@ -135,6 +153,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
   private val container = AppContainer.get(application)
   private val authRepo = container.authRepository
   private val scheduleRepo = container.scheduleRepository
+  private val examRepo = container.examRepository
   private val gradeRepo = container.gradeRepository
   private val tycgRepo = container.tycgRepository
   private val libraryRepo = container.libraryRepository
@@ -155,6 +174,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
   init {
     val hasSavedSession = container.cookieJar.hasAnyCookies()
     val cached = scheduleRepo.loadCachedSnapshot()
+    val cachedExams = examRepo.loadCachedSnapshot()
     val cachedGrades = gradeRepo.loadCachedSnapshot()
     val termStart = cached?.termStartDate ?: scheduleRepo.getSavedTermStartDate()
     val autoSync = scheduleRepo.isAutoSyncEnabled()
@@ -169,6 +189,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
         isLoggedIn = hasSavedSession,
         themeMode = savedTheme,
         schedule = cached,
+        exams = cachedExams,
         grades = cachedGrades,
         termStartDate = termStart,
         selectedWeek = ScheduleRepository.currentWeekNumber(termStart),
@@ -391,6 +412,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
     authRepo.clearSession(resetDeviceBfp)
     tycgRepo.clearToken()
     libraryRepo.clearToken()
+    examRepo.clearSessionCache()
     gradeRepo.clearSessionCache()
     val bfp = container.cookieJar.getOrCreateDeviceBfp(reset = false)
     _ui.update {
@@ -451,8 +473,72 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
     _ui.update { it.copy(selectedWeek = week.coerceIn(1, 22)) }
   }
 
-  fun toggleScheduleViewMode(todayOnly: Boolean) {
-    _ui.update { it.copy(showTodayOnly = todayOnly) }
+  fun setScheduleViewMode(mode: ScheduleViewMode) {
+    _ui.update { it.copy(scheduleViewMode = mode) }
+    if (mode == ScheduleViewMode.EXAMS && _ui.value.exams == null && _ui.value.isLoggedIn && !_ui.value.isSyncingExams) {
+      syncExams()
+    }
+  }
+
+  // ==================== 考试安排查询与日历添加 ====================
+
+  fun syncExams(xnm: String? = null, xqm: String? = null) {
+    if (_ui.value.isSyncingExams) return
+    viewModelScope.launch {
+      _ui.update { it.copy(isSyncingExams = true) }
+      val preferred = _ui.value.schedule?.let { it.xnm to it.xqm }
+      examRepo.syncExams(xnmOverride = xnm, xqmOverride = xqm, preferredTerm = preferred).fold(
+        onSuccess = { snap ->
+          _ui.update { it.copy(exams = snap, isSyncingExams = false, isLoggedIn = true) }
+          val tip = if (snap.items.isEmpty()) {
+            "${snap.semesterLabel} 暂未公布考试安排"
+          } else {
+            "考试安排同步完成：${snap.semesterLabel}（共 ${snap.items.size} 门）"
+          }
+          notify(tip)
+        },
+        onFailure = { e ->
+          _ui.update { it.copy(isSyncingExams = false) }
+          notify("查询考试安排失败：${e.message}")
+        },
+      )
+    }
+  }
+
+  fun createExamCalendarIntent(exam: ExamItem): Intent? {
+    val date = runCatching { LocalDate.parse(exam.examDate) }.getOrNull() ?: return null
+    val start = runCatching { LocalTime.parse(exam.startTime) }.getOrNull()
+    val end = runCatching { LocalTime.parse(exam.endTime) }.getOrNull()
+    val isAllDay = start == null
+    val startMs = if (start != null) {
+      ZonedDateTime.of(date, start, ExamRepository.SHANGHAI_ZONE).toInstant().toEpochMilli()
+    } else {
+      date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    }
+    val endMs = if (start != null) {
+      val effectiveEnd = end ?: start.plusHours(2)
+      ZonedDateTime.of(date, effectiveEnd, ExamRepository.SHANGHAI_ZONE).toInstant().toEpochMilli()
+    } else {
+      date.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    }
+    val location = listOf(exam.campus, exam.location).filter { it.isNotBlank() }.joinToString(" ")
+    val desc = buildList {
+      if (exam.examName.isNotBlank()) add("考试批次：${exam.examName}")
+      if (isAllDay && exam.examTimeRaw.isNotBlank()) add("考试时间：${exam.examTimeRaw}")
+      if (exam.seatNumber.isNotBlank()) add("座位号：${exam.seatNumber}")
+      if (exam.examMode.isNotBlank()) add("考核方式：${exam.examMode}")
+      if (exam.teacher.isNotBlank()) add("教师/监考：${exam.teacher}")
+      if (exam.note.isNotBlank()) add("备注：${exam.note}")
+    }.joinToString("\n")
+    return Intent(Intent.ACTION_INSERT).apply {
+      data = CalendarContract.Events.CONTENT_URI
+      putExtra(CalendarContract.Events.TITLE, "考试 · ${exam.courseName}")
+      putExtra(CalendarContract.Events.EVENT_LOCATION, location)
+      putExtra(CalendarContract.Events.DESCRIPTION, desc)
+      putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startMs)
+      putExtra(CalendarContract.EXTRA_EVENT_END_TIME, endMs)
+      if (isAllDay) putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, true)
+    }
   }
 
   fun toggleAutoSync(enabled: Boolean) {

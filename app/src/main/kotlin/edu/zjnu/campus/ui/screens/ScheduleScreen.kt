@@ -54,10 +54,12 @@ import androidx.compose.ui.unit.sp
 import edu.zjnu.campus.data.ScheduleRepository
 import edu.zjnu.campus.data.model.BellPeriod
 import edu.zjnu.campus.data.model.CourseItem
+import edu.zjnu.campus.data.model.ExamItem
 import edu.zjnu.campus.data.model.ScheduleSnapshot
 import edu.zjnu.campus.ui.AppTab
 import edu.zjnu.campus.ui.CampusUiState
 import edu.zjnu.campus.ui.CampusViewModel
+import edu.zjnu.campus.ui.ScheduleViewMode
 import edu.zjnu.campus.ui.components.FluidCard
 import edu.zjnu.campus.ui.components.FluidCircleIconButton
 import edu.zjnu.campus.ui.components.FluidHeader
@@ -83,45 +85,60 @@ fun ScheduleScreen(
   val p = CampusTheme.palette
   val context = LocalContext.current
   var selectedCourse by remember { mutableStateOf<CourseItem?>(null) }
+  var selectedExam by remember { mutableStateOf<ExamItem?>(null) }
   var showSemesterSheet by remember { mutableStateOf(false) }
 
   val snapshot = ui.schedule
+  val isExamMode = ui.scheduleViewMode == ScheduleViewMode.EXAMS
   val bells = snapshot?.bellSchedule?.ifEmpty { ScheduleRepository.DEFAULT_ZJNU_BELLS }
     ?: ScheduleRepository.DEFAULT_ZJNU_BELLS
 
   Column(modifier = Modifier.fillMaxSize().background(p.bg)) {
     FluidHeader(
-      kicker = snapshot?.semesterLabel ?: "浙江师范大学教务课表",
-      title = "第 ${ui.selectedWeek} 周",
+      kicker = if (isExamMode) {
+        ui.exams?.semesterLabel ?: snapshot?.semesterLabel ?: "浙江师范大学考试安排"
+      } else {
+        snapshot?.semesterLabel ?: "浙江师范大学教务课表"
+      },
+      title = if (isExamMode) "考试安排" else "第 ${ui.selectedWeek} 周",
       titleContent = {
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-          Box(
-            modifier = Modifier
-              .size(28.dp)
-              .clip(RoundedCornerShape(8.dp))
-              .fluidClickable(haptic = true) { vm.setWeek(ui.selectedWeek - 1) },
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "上一周", tint = p.muted, modifier = Modifier.size(20.dp))
+          if (isExamMode) {
+            Text(
+              text = "考试安排",
+              style = MaterialTheme.typography.titleLarge,
+              color = p.ink,
+            )
+            Spacer(Modifier.width(6.dp))
+          } else {
+            Box(
+              modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .fluidClickable(haptic = true) { vm.setWeek(ui.selectedWeek - 1) },
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "上一周", tint = p.muted, modifier = Modifier.size(20.dp))
+            }
+            Text(
+              text = "第 ${ui.selectedWeek} 周",
+              style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+              color = p.ink,
+            )
+            Box(
+              modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .fluidClickable(haptic = true) { vm.setWeek(ui.selectedWeek + 1) },
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "下一周", tint = p.muted, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(4.dp))
           }
-          Text(
-            text = "第 ${ui.selectedWeek} 周",
-            style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
-            color = p.ink,
-          )
-          Box(
-            modifier = Modifier
-              .size(28.dp)
-              .clip(RoundedCornerShape(8.dp))
-              .fluidClickable(haptic = true) { vm.setWeek(ui.selectedWeek + 1) },
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "下一周", tint = p.muted, modifier = Modifier.size(20.dp))
-          }
-          Spacer(Modifier.width(4.dp))
           Row(
             modifier = Modifier
               .clip(RoundedCornerShape(8.dp))
@@ -137,7 +154,7 @@ fun ScheduleScreen(
         }
       },
       actions = {
-        if (snapshot != null) {
+        if (!isExamMode && snapshot != null) {
           FluidCircleIconButton(
             icon = Icons.Default.IosShare,
             contentDescription = "导出 ICS 日历",
@@ -150,43 +167,75 @@ fun ScheduleScreen(
         }
         FluidCircleIconButton(
           icon = Icons.Default.Sync,
-          contentDescription = "同步课表",
-          loading = ui.isSyncingSchedule,
-          onClick = { vm.syncSchedule() },
+          contentDescription = if (isExamMode) "同步考试安排" else "同步课表",
+          loading = if (isExamMode) ui.isSyncingExams else ui.isSyncingSchedule,
+          onClick = { if (isExamMode) vm.syncExams() else vm.syncSchedule() },
         )
       },
       bottomContent = {
         FluidSegmentedControl(
-          options = listOf("周网格", "今日日程"),
-          selectedIndex = if (ui.showTodayOnly) 1 else 0,
-          onSelect = { vm.toggleScheduleViewMode(it == 1) },
+          options = listOf("周网格", "今日日程", "考试安排"),
+          selectedIndex = when (ui.scheduleViewMode) {
+            ScheduleViewMode.WEEKLY -> 0
+            ScheduleViewMode.TODAY -> 1
+            ScheduleViewMode.EXAMS -> 2
+          },
+          onSelect = { idx ->
+            val target = when (idx) {
+              1 -> ScheduleViewMode.TODAY
+              2 -> ScheduleViewMode.EXAMS
+              else -> ScheduleViewMode.WEEKLY
+            }
+            vm.setScheduleViewMode(target)
+          },
         )
       },
     )
 
-    if (snapshot == null) {
-      ScheduleEmptyState(
-        isLoggedIn = ui.isLoggedIn,
-        isSyncing = ui.isSyncingSchedule,
-        onSync = { vm.syncSchedule() },
-        onGoLogin = { vm.selectTab(AppTab.ACCOUNT) },
-      )
-    } else if (ui.showTodayOnly) {
-      TodayCoursesView(
-        snapshot = snapshot,
-        bells = bells,
-        week = ui.selectedWeek,
-        onCourseClick = { selectedCourse = it },
-      )
-    } else {
-      WeeklyTimetableView(
-        snapshot = snapshot,
-        bells = bells,
-        week = ui.selectedWeek,
-        autoSyncEnabled = ui.autoSyncEnabled,
-        onCourseClick = { selectedCourse = it },
-      )
+    when {
+      isExamMode -> {
+        ExamScheduleSection(
+          snapshot = ui.exams,
+          isSyncing = ui.isSyncingExams,
+          onSync = { vm.syncExams() },
+          onExamClick = { selectedExam = it },
+        )
+      }
+      snapshot == null -> {
+        ScheduleEmptyState(
+          isLoggedIn = ui.isLoggedIn,
+          isSyncing = ui.isSyncingSchedule,
+          onSync = { vm.syncSchedule() },
+          onGoLogin = { vm.selectTab(AppTab.ACCOUNT) },
+        )
+      }
+      ui.scheduleViewMode == ScheduleViewMode.TODAY -> {
+        TodayCoursesView(
+          snapshot = snapshot,
+          bells = bells,
+          week = ui.selectedWeek,
+          onCourseClick = { selectedCourse = it },
+        )
+      }
+      else -> {
+        WeeklyTimetableView(
+          snapshot = snapshot,
+          bells = bells,
+          week = ui.selectedWeek,
+          autoSyncEnabled = ui.autoSyncEnabled,
+          onCourseClick = { selectedCourse = it },
+        )
+      }
     }
+  }
+
+  // 考试详情原生 BottomSheet
+  selectedExam?.let { exam ->
+    ExamDetailSheet(
+      exam = exam,
+      onAddToCalendar = { vm.createExamCalendarIntent(exam) },
+      onDismiss = { selectedExam = null },
+    )
   }
 
   // 课程详情原生 BottomSheet
@@ -220,16 +269,20 @@ fun ScheduleScreen(
           .padding(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Text("选择同步学期", style = MaterialTheme.typography.titleLarge, color = p.ink)
+        Text(if (isExamMode) "选择查询学期" else "选择同步学期", style = MaterialTheme.typography.titleLarge, color = p.ink)
         FluidCard(modifier = Modifier.fillMaxWidth()) {
           ui.semesterOptions.forEachIndexed { idx, opt ->
-            val current = snapshot != null && snapshot.xnm == opt.xnm && snapshot.xqm == opt.xqm
+            val current = if (isExamMode) {
+              ui.exams != null && ui.exams.xnm == opt.xnm && ui.exams.xqm == opt.xqm
+            } else {
+              snapshot != null && snapshot.xnm == opt.xnm && snapshot.xqm == opt.xqm
+            }
             Row(
               modifier = Modifier
                 .fillMaxWidth()
                 .fluidClickable(haptic = true) {
                   showSemesterSheet = false
-                  vm.syncSchedule(opt.xnm, opt.xqm)
+                  if (isExamMode) vm.syncExams(opt.xnm, opt.xqm) else vm.syncSchedule(opt.xnm, opt.xqm)
                 }
                 .padding(horizontal = 16.dp, vertical = 14.dp),
               verticalAlignment = Alignment.CenterVertically,

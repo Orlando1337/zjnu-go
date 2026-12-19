@@ -2,6 +2,7 @@ package edu.zjnu.campus.core
 
 import android.content.Context
 import edu.zjnu.campus.data.AuthRepository
+import edu.zjnu.campus.data.ExamRepository
 import edu.zjnu.campus.data.GradeRepository
 import edu.zjnu.campus.data.LibraryRepository
 import edu.zjnu.campus.data.ScheduleRepository
@@ -14,6 +15,7 @@ class AppContainer private constructor(context: Context) {
   val httpClient = CampusHttp.buildClient(cookieJar)
   val authRepository = AuthRepository(httpClient, cookieJar)
   val scheduleRepository = ScheduleRepository(appContext, httpClient)
+  val examRepository = ExamRepository(appContext, httpClient)
   val gradeRepository = GradeRepository(appContext, httpClient)
   val tycgRepository = TycgRepository(httpClient)
   val libraryRepository = LibraryRepository(httpClient)

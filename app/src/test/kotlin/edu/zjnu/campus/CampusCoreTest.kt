@@ -8,12 +8,14 @@ import edu.zjnu.campus.core.WrdVpn
 import okhttp3.CookieJar
 import java.net.InetSocketAddress
 import edu.zjnu.campus.data.AuthRepository
+import edu.zjnu.campus.data.ExamRepository
 import edu.zjnu.campus.data.GradeRepository
 import edu.zjnu.campus.data.LibraryRepository
 import edu.zjnu.campus.data.ScheduleRepository
 import edu.zjnu.campus.data.TycgRepository
 import edu.zjnu.campus.data.UpdateRepository
 import edu.zjnu.campus.data.model.CloudReleaseInfo
+import edu.zjnu.campus.data.model.ExamItem
 import edu.zjnu.campus.data.model.FreeCourtCell
 import edu.zjnu.campus.data.model.GradeCourseFilter
 import edu.zjnu.campus.data.model.GradeItem
@@ -805,5 +807,86 @@ class CampusCoreTest {
     } finally {
       server.stop(0)
     }
+  }
+
+  @Test
+  fun testExamParsingSortingAndCountdown() {
+    assertEquals(
+      "N358105",
+      ExamRepository.discoverExamGnmkdm("""<a onclick="clickMenu('N358105','/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105')">考试信息查询</a>"""),
+    )
+
+    val t1 = ExamRepository.parseExamTime("2027-01-12(08:30-10:30)")
+    assertEquals("2027-01-12", t1.date)
+    assertEquals("08:30", t1.startTime)
+    assertEquals("10:30", t1.endTime)
+
+    val t2 = ExamRepository.parseExamTime("2027年1月5日 14:00~16:00")
+    assertEquals("2027-01-05", t2.date)
+    assertEquals("14:00", t2.startTime)
+    assertEquals("16:00", t2.endTime)
+
+    val t3 = ExamRepository.parseExamTime("", fallbackDate = "2026/12/20", fallbackStart = "9:00", fallbackEnd = "11:00")
+    assertEquals("2026-12-20", t3.date)
+    assertEquals("09:00", t3.startTime)
+    assertEquals("11:00", t3.endTime)
+
+    assertEquals("张三、李四", ExamRepository.stripTeacherPrefix("2019001/张三;2020002/李四"))
+
+    val payload = Json.parseToJsonElement(
+      """{
+        "items": [
+          {"kch":"CS101","kcmc":"数据结构","kssj":"2026-12-22(14:00-16:00)","cdmc":"16幢301","cdxqmc":"本部","zwh":"24","ksmc":"期末考试","ksfs":"闭卷","jsxx":"1001/测试老师A"},
+          {"kch":"MA102","kcmc":"高等数学","kssj":"2026-12-18(08:30-10:30)","cdmc":"17幢202","zwh":"08","ksmc":"期末考试","ksfs":"闭卷"},
+          {"kch":"EN103","kcmc":"大学英语","kssj":"待定","cdmc":""},
+          {"kch":"PH104","kcmc":"大学物理","kssj":"2026-12-20(08:30-10:30)","cdmc":"16幢105","zwh":"11","ksmc":"期末考试","ksfs":"开卷"}
+        ]
+      }""".trimIndent(),
+    ).jsonObject
+
+    val nowDate = LocalDate.of(2026, 12, 19)
+    val nowTime = java.time.LocalTime.of(23, 10)
+    val sorted = ExamRepository.sortExams(ExamRepository.parseExamsPayload(payload), nowDate, nowTime)
+    assertEquals(listOf("大学物理", "数据结构", "大学英语", "高等数学"), sorted.map { it.courseName })
+    assertEquals("测试老师A", sorted[1].teacher)
+
+    val tomorrowCd = ExamRepository.formatExamCountdown(sorted[0], nowDate, nowTime)
+    assertEquals("明天", tomorrowCd.badgeText)
+    assertTrue(tomorrowCd.isUrgent)
+
+    val threeDaysCd = ExamRepository.formatExamCountdown(sorted[1], nowDate, nowTime)
+    assertEquals("3天", threeDaysCd.badgeText)
+    assertTrue(threeDaysCd.isUrgent)
+
+    val pendingCd = ExamRepository.formatExamCountdown(sorted[2], nowDate, nowTime)
+    assertEquals("待定", pendingCd.badgeText)
+    assertTrue(pendingCd.isPending)
+
+    val pastCd = ExamRepository.formatExamCountdown(sorted[3], nowDate, nowTime)
+    assertEquals("已考", pastCd.badgeText)
+    assertTrue(pastCd.isPast)
+
+    // 全角标点、紧凑时间、无年份显示及非钟点原文保留
+    val fw = ExamRepository.parseExamTime("2027-01-05（08：30－10：30）")
+    assertEquals("2027-01-05", fw.date)
+    assertEquals("08:30", fw.startTime)
+    assertEquals("10:30", fw.endTime)
+
+    val compact = ExamRepository.parseExamTime("2027-01-05 1400-1600")
+    assertEquals("14:00", compact.startTime)
+    assertEquals("16:00", compact.endTime)
+
+    assertEquals("01-05（周二） 08:30–10:30", ExamRepository.formatExamDisplayTime(
+      ExamItem(id = "a", courseName = "测试", examDate = "2027-01-05", startTime = "08:30", endTime = "10:30"),
+      "周二",
+    ))
+    assertEquals("01-05（周二） 第1-2节", ExamRepository.formatExamDisplayTime(
+      ExamItem(id = "b", courseName = "测试", examDate = "2027-01-05", examTimeRaw = "2027-01-05(第1-2节)"),
+      "周二",
+    ))
+    assertEquals("01-05（周二）", ExamRepository.formatExamDisplayTime(
+      ExamItem(id = "c", courseName = "测试", examDate = "2027-01-05", examTimeRaw = "2027-01-05"),
+      "周二",
+    ))
   }
 }

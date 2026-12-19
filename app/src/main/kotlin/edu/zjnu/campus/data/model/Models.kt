@@ -78,6 +78,38 @@ data class ScheduleSnapshot(
   val courses: List<CourseItem>,
 )
 
+// ==================== 考试安排模型 ====================
+
+@Serializable
+data class ExamItem(
+  val id: String,
+  val courseCode: String = "",
+  val courseName: String,
+  val examTimeRaw: String = "",
+  val examDate: String = "", // YYYY-MM-DD
+  val startTime: String = "", // HH:mm
+  val endTime: String = "", // HH:mm
+  val location: String = "",
+  val campus: String = "",
+  val seatNumber: String = "",
+  val examName: String = "",
+  val examMode: String = "",
+  val examNature: String = "",
+  val teacher: String = "",
+  val credits: String = "",
+  val className: String = "",
+  val note: String = "",
+)
+
+@Serializable
+data class ExamSnapshot(
+  val xnm: String,
+  val xqm: String,
+  val semesterLabel: String,
+  val lastSyncedEpochMs: Long,
+  val items: List<ExamItem>,
+)
+
 // ==================== 成绩与绩点模型 ====================
 
 @Serializable
