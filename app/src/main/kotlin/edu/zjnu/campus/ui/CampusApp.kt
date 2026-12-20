@@ -201,7 +201,6 @@ private fun CloudUpdateSheet(
         val metaLine = buildString {
           append("v${update.currentVersionName} → v${update.latest.versionName}")
           if (sizeMb.isNotEmpty()) append(" · $sizeMb")
-          append(" · ${update.manifestSourceLabel}")
         }
         Text(
           text = metaLine,
@@ -238,9 +237,9 @@ private fun CloudUpdateSheet(
         UpdateDownloadState.Idle -> {
           Text(
             text = if (update.latest.sha256.isNotBlank()) {
-              "下载完成后将自动校验 SHA-256，覆盖安装保留当前登录态与课表缓存。"
+              "下载完成后将自动校验完整性，覆盖安装保留当前登录态与课表缓存。"
             } else {
-              "优先从 R2 镜像下载（失败自动回退 GitHub），覆盖安装保留当前登录态与课表缓存。"
+              "覆盖安装保留当前登录态与课表缓存。"
             },
             style = MaterialTheme.typography.bodySmall,
             color = p.muted,
@@ -249,9 +248,6 @@ private fun CloudUpdateSheet(
         is UpdateDownloadState.Downloading -> {
           val total = downloadState.totalBytes
           val dl = downloadState.downloadedBytes
-          val dlLabel = downloadState.sourceLabel.ifBlank {
-            if (downloadState.viaMirror) "镜像加速" else "直连"
-          }
           if (total > 0L) {
             val progress = (dl.toFloat() / total.toFloat()).coerceIn(0f, 1f)
             LinearProgressIndicator(
@@ -264,7 +260,7 @@ private fun CloudUpdateSheet(
             val dlMb = String.format("%.1f", dl / (1024.0 * 1024.0))
             val totMb = String.format("%.1f", total / (1024.0 * 1024.0))
             Text(
-              text = "正在下载 $pct% · $dlMb / $totMb MB ($dlLabel)",
+              text = "正在下载 $pct% · $dlMb / $totMb MB",
               style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
               color = p.ink2,
             )
@@ -276,7 +272,7 @@ private fun CloudUpdateSheet(
             )
             val dlMb = String.format("%.1f", dl / (1024.0 * 1024.0))
             Text(
-              text = "正在下载 $dlMb MB ($dlLabel)",
+              text = "正在下载 $dlMb MB",
               style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
               color = p.ink2,
             )

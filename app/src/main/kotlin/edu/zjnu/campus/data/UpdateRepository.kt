@@ -162,12 +162,8 @@ class UpdateRepository(private val context: Context) {
           json = json,
         )
       } catch (e: Throwable) {
-        val r2Msg = lastError.message
-        val ghMsg = e.message ?: e.javaClass.simpleName
-        throw IllegalStateException(
-          if (!r2Msg.isNullOrBlank()) "检查更新失败：R2($r2Msg) / GitHub($ghMsg)"
-          else "检查更新失败：$ghMsg",
-        )
+        val detail = e.message ?: e.javaClass.simpleName
+        throw IllegalStateException("检查更新失败，请稍后重试（$detail）")
       }
     }
   }
@@ -188,7 +184,6 @@ class UpdateRepository(private val context: Context) {
       val candidates = buildApkDownloadCandidates(
         primaryUrl = result.resolvedApkUrl,
         fallbackUrl = result.fallbackApkUrl,
-        rawMirrorPrefix = getMirrorPrefix(),
       )
       val safeVer = result.latest.versionName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "latest" }
       val tmpFile = File(updatesDir, "update_v$safeVer.apk.tmp")
@@ -506,15 +501,13 @@ class UpdateRepository(private val context: Context) {
     }
 
     /**
-     * APK 下载候选列表：
+     * APK 下载候选列表：只保留 R2 主链路与官方直链，不再使用第三方 gh-proxy。
      * - 优先使用主地址（R2 带版本号直链 url，避免命中 /latest/ 旧缓存）；
-     * - 失败则回退至 GitHub 原始下载直链；
-     * - 如配置了额外加速前缀且存在 GitHub 链接，仅作最后兜底。
+     * - 失败则回退至官方 GitHub Releases 原始下载直链。
      */
     fun buildApkDownloadCandidates(
       primaryUrl: String,
       fallbackUrl: String,
-      rawMirrorPrefix: String = "",
     ): List<DownloadCandidate> {
       val list = mutableListOf<DownloadCandidate>()
       val seen = mutableSetOf<String>()
@@ -529,24 +522,14 @@ class UpdateRepository(private val context: Context) {
       addCandidate(
         url = primaryUrl,
         viaMirror = isPrimaryR2,
-        label = if (isPrimaryR2) "R2 镜像" else "直连",
+        label = if (isPrimaryR2) "R2" else "官方",
       )
 
       if (fallbackUrl.isNotBlank()) {
         addCandidate(
           url = fallbackUrl,
           viaMirror = false,
-          label = if (isGitHubUrl(fallbackUrl)) "GitHub 直连" else "备用直连",
-        )
-      }
-
-      val mirror = normalizeMirrorPrefix(rawMirrorPrefix)
-      val ghSource = listOf(fallbackUrl, primaryUrl).firstOrNull { isGitHubUrl(it) }
-      if (mirror.isNotEmpty() && ghSource != null && !ghSource.startsWith(mirror)) {
-        addCandidate(
-          url = mirror + ghSource,
-          viaMirror = true,
-          label = "镜像加速",
+          label = "官方",
         )
       }
       return list

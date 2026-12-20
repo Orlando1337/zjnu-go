@@ -13,11 +13,11 @@ android {
     applicationId = "edu.zjnu.campus"
     minSdk = 26
     targetSdk = 36
-    versionCode = 12
-    versionName = "1.6.2"
+    versionCode = 13
+    versionName = "1.6.3"
 
     val defaultUpdateRepo = (project.findProperty("zjnuUpdateRepo") as String? ?: "").trim()
-    val defaultUpdateMirror = (project.findProperty("zjnuUpdateMirror") as String? ?: "https://gh-proxy.com/").trim()
+    val defaultUpdateMirror = (project.findProperty("zjnuUpdateMirror") as String? ?: "").trim()
     buildConfigField("String", "DEFAULT_UPDATE_REPO", "\"$defaultUpdateRepo\"")
     buildConfigField("String", "DEFAULT_UPDATE_MIRROR", "\"$defaultUpdateMirror\"")
   }

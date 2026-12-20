@@ -5,8 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,7 +41,6 @@ import edu.zjnu.campus.ui.CampusViewModel
 import edu.zjnu.campus.ui.components.FluidCard
 import edu.zjnu.campus.ui.components.FluidHeader
 import edu.zjnu.campus.ui.components.FluidInsetDivider
-import edu.zjnu.campus.ui.components.FluidPillChip
 import edu.zjnu.campus.ui.components.FluidPrimaryButton
 import edu.zjnu.campus.ui.components.FluidSecondaryButton
 import edu.zjnu.campus.ui.components.FluidSectionTitle
@@ -54,7 +51,7 @@ import edu.zjnu.campus.ui.components.fluidClickable
 import edu.zjnu.campus.ui.theme.CampusTheme
 import edu.zjnu.campus.ui.theme.ThemeMode
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountScreen(
   ui: CampusUiState,
@@ -63,7 +60,6 @@ fun AccountScreen(
   val p = CampusTheme.palette
   var showThemeSheet by remember { mutableStateOf(false) }
   var showTermDateSheet by remember { mutableStateOf(false) }
-  var showUpdateSourceSheet by remember { mutableStateOf(false) }
 
   val textFieldColors = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = p.accent,
@@ -163,18 +159,12 @@ fun AccountScreen(
         }
       }
 
-      // 3. 分组设置：应用云更新
+      // 3. 分组设置：应用更新
       Column {
         FluidSectionTitle("应用更新")
         FluidCard(modifier = Modifier.fillMaxWidth()) {
-          val sourceSummary = if (ui.updateSource.startsWith("https://") && !ui.updateSource.equals(edu.zjnu.campus.data.UpdateRepository.R2_LATEST_MANIFEST_URL, ignoreCase = true)) {
-            ui.updateSource
-          } else {
-            "R2 镜像优先 (dl.orlando1337.xyz) · GitHub 兜底"
-          }
           FluidSettingRow(
-            title = if (ui.isCheckingUpdate) "正在检查更新…" else "检查云更新",
-            subtitle = sourceSummary,
+            title = if (ui.isCheckingUpdate) "正在检查更新…" else "检查更新",
             valueText = "v${ui.currentVersionName}",
             valueColor = p.accentInk,
             onClick = { if (!ui.isCheckingUpdate) vm.checkForUpdate(silent = false) },
@@ -188,13 +178,6 @@ fun AccountScreen(
                 onCheckedChange = { vm.toggleAutoCheckUpdate(it) },
               )
             },
-          )
-          FluidInsetDivider()
-          FluidSettingRow(
-            title = "更新源与镜像设置",
-            valueText = "配置",
-            showChevron = true,
-            onClick = { showUpdateSourceSheet = true },
           )
         }
       }
@@ -319,73 +302,6 @@ fun AccountScreen(
             onClick = {
               vm.updateTermStartDate(dateDraft)
               showTermDateSheet = false
-            },
-            modifier = Modifier.weight(1.3f),
-          )
-        }
-      }
-    }
-  }
-
-  // 云更新源设置 Sheet
-  if (showUpdateSourceSheet) {
-    var sourceDraft by remember(ui.updateSource) { mutableStateOf(ui.updateSource) }
-    var mirrorDraft by remember(ui.updateMirrorPrefix) { mutableStateOf(ui.updateMirrorPrefix) }
-    ModalBottomSheet(
-      onDismissRequest = { showUpdateSourceSheet = false },
-      sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-      containerColor = p.sheetBg,
-      contentColor = p.ink,
-    ) {
-      Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-      ) {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-          Text("默认优先 R2 镜像，超时自动回退 GitHub Releases API", style = MaterialTheme.typography.labelMedium, color = p.muted)
-          Text("更新源与镜像设置", style = MaterialTheme.typography.titleLarge, color = p.ink)
-        }
-        OutlinedTextField(
-          value = sourceDraft,
-          onValueChange = { sourceDraft = it },
-          label = { Text("兜底仓库 (owner/repo) 或自定义 JSON URL") },
-          placeholder = { Text("Orlando1337/zjnu-go") },
-          singleLine = true,
-          shape = RoundedCornerShape(12.dp),
-          colors = textFieldColors,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-          value = mirrorDraft,
-          onValueChange = { mirrorDraft = it },
-          label = { Text("GitHub 回退加速前缀（仅 R2 失败时使用）") },
-          placeholder = { Text("https://gh-proxy.com/") },
-          singleLine = true,
-          shape = RoundedCornerShape(12.dp),
-          colors = textFieldColors,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          FluidPillChip(
-            label = "gh-proxy.com 加速",
-            selected = mirrorDraft.trim().startsWith("https://gh-proxy.com"),
-            accentStyle = true,
-            onClick = { mirrorDraft = "https://gh-proxy.com/" },
-          )
-          FluidPillChip(
-            label = "直连 GitHub",
-            selected = mirrorDraft.trim().isEmpty(),
-            accentStyle = true,
-            onClick = { mirrorDraft = "" },
-          )
-        }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-          FluidSecondaryButton(text = "取消", onClick = { showUpdateSourceSheet = false }, modifier = Modifier.weight(1f))
-          FluidPrimaryButton(
-            text = "保存设置",
-            onClick = {
-              vm.saveUpdateSettings(sourceDraft, mirrorDraft)
-              showUpdateSourceSheet = false
             },
             modifier = Modifier.weight(1.3f),
           )

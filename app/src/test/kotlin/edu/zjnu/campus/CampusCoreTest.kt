@@ -1025,14 +1025,12 @@ class CampusCoreTest {
     val dlCandidates = UpdateRepository.buildApkDownloadCandidates(
       primaryUrl = r2Res.resolvedApkUrl,
       fallbackUrl = r2Res.fallbackApkUrl,
-      rawMirrorPrefix = "https://gh-proxy.com/",
     )
-    assertEquals(3, dlCandidates.size)
+    assertEquals(2, dlCandidates.size)
     assertEquals("https://dl.orlando1337.xyz/v1.7.0/zjnu-go.apk", dlCandidates[0].url)
-    assertEquals("R2 镜像", dlCandidates[0].label)
+    assertEquals("R2", dlCandidates[0].label)
     assertEquals("https://github.com/Orlando1337/zjnu-go/releases/download/v1.7.0/zjnu-go.apk", dlCandidates[1].url)
-    assertEquals("GitHub 直连", dlCandidates[1].label)
-    assertEquals("https://gh-proxy.com/https://github.com/Orlando1337/zjnu-go/releases/download/v1.7.0/zjnu-go.apk", dlCandidates[2].url)
+    assertEquals("官方", dlCandidates[1].label)
 
     val ghRaw = """
       {
