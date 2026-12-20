@@ -48,6 +48,7 @@ import edu.zjnu.campus.ui.components.BottomTabSpec
 import edu.zjnu.campus.ui.components.FluidBottomNav
 import edu.zjnu.campus.ui.components.FluidPrimaryButton
 import edu.zjnu.campus.ui.components.FluidSecondaryButton
+import edu.zjnu.campus.ui.components.FluidSessionExpiredBanner
 import edu.zjnu.campus.ui.components.SonnerToast
 import edu.zjnu.campus.ui.screens.AccountScreen
 import edu.zjnu.campus.ui.screens.GradesScreen
@@ -83,18 +84,26 @@ fun CampusApp(vm: CampusViewModel = viewModel()) {
 
   Box(modifier = Modifier.fillMaxSize().background(p.bg)) {
     if (!ui.isLoggedIn) {
-      // 未登录时进入全屏统一身份认证登录门禁，登录成功后进入主界面
-      LoginScreen(ui = ui, vm = vm)
+      // 新用户或主动退出时进入全屏统一身份认证登录门禁
+      LoginScreen(ui = ui, vm = vm, dismissible = false)
     } else {
       Column(modifier = Modifier.fillMaxSize()) {
-        // 主内容区（同级 Tab 瞬切，遵循 Emil 高频零滑动规则）
+        // 主内容区（底部同级 Tab 瞬切，保证高频切换跟手）
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-          when (ui.currentTab) {
-            AppTab.SCHEDULE -> ScheduleScreen(ui = ui, vm = vm)
-            AppTab.GRADES -> GradesScreen(ui = ui, vm = vm)
-            AppTab.VENUES -> VenuesScreen(ui = ui, vm = vm)
-            AppTab.LIBRARY -> LibraryScreen(ui = ui, vm = vm)
-            AppTab.ACCOUNT -> AccountScreen(ui = ui, vm = vm)
+          Column(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+              when (ui.currentTab) {
+                AppTab.SCHEDULE -> ScheduleScreen(ui = ui, vm = vm)
+                AppTab.GRADES -> GradesScreen(ui = ui, vm = vm)
+                AppTab.VENUES -> VenuesScreen(ui = ui, vm = vm)
+                AppTab.LIBRARY -> LibraryScreen(ui = ui, vm = vm)
+                AppTab.ACCOUNT -> AccountScreen(ui = ui, vm = vm)
+              }
+            }
+            FluidSessionExpiredBanner(
+              visible = ui.isSessionExpired && ui.currentTab != AppTab.ACCOUNT,
+              onReloginClick = { vm.openRelogin() },
+            )
           }
         }
 
@@ -104,6 +113,10 @@ fun CampusApp(vm: CampusViewModel = viewModel()) {
           onSelect = { idx -> vm.selectTab(AppTab.entries[idx]) },
         )
       }
+
+      if (ui.showLoginOverlay) {
+        LoginScreen(ui = ui, vm = vm, dismissible = true)
+      }
     }
 
     // Sonner 风格悬浮轻提示（位于底部导航栏上方，带安全边距）
@@ -112,12 +125,12 @@ fun CampusApp(vm: CampusViewModel = viewModel()) {
       modifier = Modifier
         .align(Alignment.BottomCenter)
         .navigationBarsPadding()
-        .padding(bottom = if (ui.isLoggedIn) 72.dp else 20.dp),
+        .padding(bottom = if (ui.isLoggedIn && !ui.showLoginOverlay) 72.dp else 20.dp),
     )
   }
 
   ui.availableUpdate?.let { update ->
-    key(update.latest.versionCode) {
+    key(update.latest.versionName.ifBlank { update.latest.versionCode.toString() }) {
       CloudUpdateSheet(
         update = update,
         downloadState = ui.updateDownloadState,

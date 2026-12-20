@@ -164,6 +164,29 @@ class PersistentCookieJar(private val prefs: SharedPreferences) : CookieJar {
     }
   }
 
+  // 仅保存学号/工号用于重新登录预填，绝不保存密码
+  fun getLastUsername(): String = synchronized(lock) {
+    prefs.getString(KEY_LAST_USERNAME, null)?.trim().orEmpty()
+  }
+
+  fun saveLastUsername(username: String) {
+    val trimmed = username.trim()
+    if (trimmed.isEmpty()) return
+    synchronized(lock) {
+      prefs.edit().putString(KEY_LAST_USERNAME, trimmed).apply()
+    }
+  }
+
+  fun isExplicitLogout(): Boolean = synchronized(lock) {
+    prefs.getBoolean(KEY_EXPLICIT_LOGOUT, false)
+  }
+
+  fun setExplicitLogout(explicit: Boolean) {
+    synchronized(lock) {
+      prefs.edit().putBoolean(KEY_EXPLICIT_LOGOUT, explicit).apply()
+    }
+  }
+
   fun clearSessionCookies() {
     synchronized(lock) {
       cookies.clear()
@@ -187,6 +210,8 @@ class PersistentCookieJar(private val prefs: SharedPreferences) : CookieJar {
     private const val PREF_NAME = "zjnu_campus_session"
     private const val KEY_COOKIES = "cookies_v1"
     private const val KEY_BFP = "device_bfp_v1"
+    private const val KEY_LAST_USERNAME = "last_username_v1"
+    private const val KEY_EXPLICIT_LOGOUT = "explicit_logout_v1"
 
     fun create(context: Context): PersistentCookieJar {
       val prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)

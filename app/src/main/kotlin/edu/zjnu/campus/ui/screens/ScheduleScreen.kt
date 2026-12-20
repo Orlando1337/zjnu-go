@@ -1,6 +1,11 @@
 package edu.zjnu.campus.ui.screens
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +68,7 @@ import edu.zjnu.campus.ui.ScheduleViewMode
 import edu.zjnu.campus.ui.components.FluidCard
 import edu.zjnu.campus.ui.components.FluidCircleIconButton
 import edu.zjnu.campus.ui.components.FluidHeader
+import edu.zjnu.campus.ui.components.FluidPullToRefreshBox
 import edu.zjnu.campus.ui.components.FluidInsetDivider
 import edu.zjnu.campus.ui.components.FluidPrimaryButton
 import edu.zjnu.campus.ui.components.FluidSegmentedControl
@@ -192,39 +198,51 @@ fun ScheduleScreen(
       },
     )
 
-    when {
-      isExamMode -> {
-        ExamScheduleSection(
-          snapshot = ui.exams,
-          isSyncing = ui.isSyncingExams,
-          onSync = { vm.syncExams() },
-          onExamClick = { selectedExam = it },
-        )
-      }
-      snapshot == null -> {
-        ScheduleEmptyState(
-          isLoggedIn = ui.isLoggedIn,
-          isSyncing = ui.isSyncingSchedule,
-          onSync = { vm.syncSchedule() },
-          onGoLogin = { vm.selectTab(AppTab.ACCOUNT) },
-        )
-      }
-      ui.scheduleViewMode == ScheduleViewMode.TODAY -> {
-        TodayCoursesView(
-          snapshot = snapshot,
-          bells = bells,
-          week = ui.selectedWeek,
-          onCourseClick = { selectedCourse = it },
-        )
-      }
-      else -> {
-        WeeklyTimetableView(
-          snapshot = snapshot,
-          bells = bells,
-          week = ui.selectedWeek,
-          autoSyncEnabled = ui.autoSyncEnabled,
-          onCourseClick = { selectedCourse = it },
-        )
+    FluidPullToRefreshBox(
+      isRefreshing = if (isExamMode) ui.isSyncingExams else ui.isSyncingSchedule,
+      onRefresh = { if (isExamMode) vm.syncExams() else vm.syncSchedule() },
+      modifier = Modifier.weight(1f).fillMaxWidth(),
+    ) {
+      AnimatedContent(
+        targetState = ui.scheduleViewMode,
+        transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+        label = "scheduleMode",
+      ) { mode ->
+        when {
+          mode == ScheduleViewMode.EXAMS -> {
+            ExamScheduleSection(
+              snapshot = ui.exams,
+              isSyncing = ui.isSyncingExams,
+              onSync = { vm.syncExams() },
+              onExamClick = { selectedExam = it },
+            )
+          }
+          snapshot == null -> {
+            ScheduleEmptyState(
+              isLoggedIn = ui.isLoggedIn && !ui.isSessionExpired,
+              isSyncing = ui.isSyncingSchedule,
+              onSync = { vm.syncSchedule() },
+              onGoLogin = { vm.openRelogin() },
+            )
+          }
+          mode == ScheduleViewMode.TODAY -> {
+            TodayCoursesView(
+              snapshot = snapshot,
+              bells = bells,
+              week = ui.selectedWeek,
+              onCourseClick = { selectedCourse = it },
+            )
+          }
+          else -> {
+            WeeklyTimetableView(
+              snapshot = snapshot,
+              bells = bells,
+              week = ui.selectedWeek,
+              autoSyncEnabled = ui.autoSyncEnabled,
+              onCourseClick = { selectedCourse = it },
+            )
+          }
+        }
       }
     }
   }

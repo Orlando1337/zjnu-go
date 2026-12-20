@@ -1,5 +1,6 @@
 package edu.zjnu.campus.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -8,6 +9,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +65,9 @@ import edu.zjnu.campus.ui.CampusUiState
 import edu.zjnu.campus.ui.CampusViewModel
 import edu.zjnu.campus.ui.components.EmilEasing
 import edu.zjnu.campus.ui.components.FluidCard
+import edu.zjnu.campus.ui.components.FluidExpiredCard
+import edu.zjnu.campus.ui.components.FluidListSkeleton
+import edu.zjnu.campus.ui.components.FluidPullToRefreshBox
 import edu.zjnu.campus.ui.components.FluidCircleIconButton
 import edu.zjnu.campus.ui.components.FluidHeader
 import edu.zjnu.campus.ui.components.FluidInsetDivider
@@ -110,18 +115,29 @@ fun VenuesScreen(
         },
       )
 
-      Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-        if (ui.showMyBookingsTab) {
-          MyBookingsSection(
-            ui = ui,
-            onBrowseVenues = { vm.setVenuesSubTab(showBookings = false) },
-            onRequestCancel = { cancelTarget = it },
-          )
-        } else {
-          VenueAvailabilitySection(
-            ui = ui,
-            vm = vm,
-          )
+      FluidPullToRefreshBox(
+        isRefreshing = if (ui.showMyBookingsTab) ui.isLoadingOrders else ui.isLoadingVenues,
+        onRefresh = { if (ui.showMyBookingsTab) vm.loadMyBookings() else vm.refreshCurrentVenue() },
+        modifier = Modifier.weight(1f).fillMaxWidth(),
+      ) {
+        AnimatedContent(
+          targetState = ui.showMyBookingsTab,
+          transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+          label = "venuesSubTab",
+        ) { showBookings ->
+          if (showBookings) {
+            MyBookingsSection(
+              ui = ui,
+              onBrowseVenues = { vm.setVenuesSubTab(showBookings = false) },
+              onRequestCancel = { cancelTarget = it },
+              onRelogin = { vm.openRelogin() },
+            )
+          } else {
+            VenueAvailabilitySection(
+              ui = ui,
+              vm = vm,
+            )
+          }
         }
       }
     }
@@ -477,14 +493,15 @@ private fun VenueAvailabilitySection(
   val day = ui.daySchedule
 
   when {
+    ui.isSessionExpired && day == null -> {
+      FluidExpiredCard(
+        title = "登录已过期",
+        message = "体育场馆余场需要联网实时查询，重新登录后即可查看并预约。",
+        onReloginClick = { vm.openRelogin() },
+      )
+    }
     ui.isLoadingVenues && day == null -> {
-      Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(
-          modifier = Modifier.size(26.dp),
-          strokeWidth = 2.5.dp,
-          color = p.accent,
-        )
-      }
+      FluidListSkeleton(cardCount = 3, showSummary = false)
     }
     day == null -> {
       Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -718,17 +735,21 @@ private fun MyBookingsSection(
   ui: CampusUiState,
   onBrowseVenues: () -> Unit,
   onRequestCancel: (MyBookingRecord) -> Unit,
+  onRelogin: () -> Unit,
 ) {
   val p = CampusTheme.palette
 
+  if (ui.isSessionExpired && ui.myBookings.isEmpty()) {
+    FluidExpiredCard(
+      title = "登录已过期",
+      message = "重新登录后即可查看你的场馆预约记录与入场码。",
+      onReloginClick = onRelogin,
+    )
+    return
+  }
+
   if (ui.isLoadingOrders && ui.myBookings.isEmpty()) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-      CircularProgressIndicator(
-        modifier = Modifier.size(26.dp),
-        strokeWidth = 2.5.dp,
-        color = p.accent,
-      )
-    }
+    FluidListSkeleton(cardCount = 2, showSummary = true)
     return
   }
 

@@ -73,6 +73,9 @@ data class CampusUiState(
 
   // 认证状态
   val isLoggedIn: Boolean = false,
+  val isSessionExpired: Boolean = false,
+  val showLoginOverlay: Boolean = false,
+  val lastUsername: String = "",
   val isAuthLoading: Boolean = false,
   val authError: String? = null,
   val mfaChallenge: MfaChallenge? = null,
@@ -178,9 +181,12 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
     val cached = scheduleRepo.loadCachedSnapshot()
     val cachedExams = examRepo.loadCachedSnapshot()
     val cachedGrades = gradeRepo.loadCachedSnapshot()
+    val hasOfflineCache = cached != null || cachedExams != null || cachedGrades != null
+    val allowOfflineBrowse = hasOfflineCache && !container.cookieJar.isExplicitLogout()
     val termStart = cached?.termStartDate ?: scheduleRepo.getSavedTermStartDate()
     val autoSync = scheduleRepo.isAutoSyncEnabled()
     val bfp = container.cookieJar.getOrCreateDeviceBfp(reset = false)
+    val lastUsername = container.cookieJar.getLastUsername()
     val (verCode, verName) = updateRepo.currentVersion()
     val updateSource = updateRepo.getUpdateSource()
     val updateMirror = updateRepo.getMirrorPrefix()
@@ -188,7 +194,9 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
     val savedTheme = ThemeMode.fromKey(themePrefs.getString("theme_mode", null))
     _ui.update {
       it.copy(
-        isLoggedIn = hasSavedSession,
+        isLoggedIn = hasSavedSession || allowOfflineBrowse,
+        isSessionExpired = !hasSavedSession && allowOfflineBrowse,
+        lastUsername = lastUsername,
         themeMode = savedTheme,
         schedule = cached,
         exams = cachedExams,
@@ -215,13 +223,14 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
 
   fun selectTab(tab: AppTab) {
     _ui.update { it.copy(currentTab = tab) }
+    val liveSession = _ui.value.isLoggedIn && !_ui.value.isSessionExpired
     when (tab) {
-      AppTab.GRADES -> if (_ui.value.grades == null && _ui.value.isLoggedIn && !_ui.value.isSyncingGrades) syncGrades()
-      AppTab.VENUES -> if (_ui.value.isLoggedIn) {
+      AppTab.GRADES -> if (_ui.value.grades == null && liveSession && !_ui.value.isSyncingGrades) syncGrades()
+      AppTab.VENUES -> if (liveSession) {
         if (_ui.value.showMyBookingsTab) loadMyBookings()
         else if (_ui.value.venues.isEmpty()) loadVenues()
       }
-      AppTab.LIBRARY -> if (_ui.value.isLoggedIn) {
+      AppTab.LIBRARY -> if (liveSession) {
         if (_ui.value.showMyLibraryTab) loadMyLibraryBookings()
         else if (_ui.value.libraryTree.isEmpty()) loadLibraryHome()
       }
@@ -231,7 +240,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
 
   fun setVenuesSubTab(showBookings: Boolean) {
     _ui.update { it.copy(showMyBookingsTab = showBookings) }
-    if (!_ui.value.isLoggedIn) return
+    if (!_ui.value.isLoggedIn || _ui.value.isSessionExpired) return
     if (showBookings) {
       loadMyBookings()
     } else if (_ui.value.venues.isEmpty()) {
@@ -259,34 +268,132 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
 
   // ==================== 认证与交互式二验 ====================
 
+  private fun hasOfflineCache(): Boolean {
+    val cur = _ui.value
+    return cur.schedule != null || cur.exams != null || cur.grades != null
+  }
+
+  private fun isSessionExpiredError(error: Throwable): Boolean {
+    val msg = error.message.orEmpty()
+    return "过期" in msg || "未登录" in msg || "请先登录" in msg || "重新登录" in msg
+  }
+
+  private fun handleApiFailure(error: Throwable, prefix: String) {
+    if (isSessionExpiredError(error)) {
+      _ui.update { it.copy(isSessionExpired = true) }
+      notify("登录已过期，请点击「重新登录」")
+    } else {
+      notify("$prefix：${error.message}")
+    }
+  }
+
+  private fun onAuthSuccess(usedUsername: String? = null, message: String) {
+    val cleanUser = usedUsername?.trim().orEmpty()
+    if (cleanUser.isNotEmpty()) {
+      container.cookieJar.saveLastUsername(cleanUser)
+    }
+    container.cookieJar.setExplicitLogout(false)
+    val wasOverlay = _ui.value.showLoginOverlay
+    val keepTab = _ui.value.currentTab
+    val bfp = container.cookieJar.getOrCreateDeviceBfp(reset = false)
+    cooldownJob?.cancel()
+    _ui.update {
+      it.copy(
+        isLoggedIn = true,
+        isSessionExpired = false,
+        showLoginOverlay = false,
+        isAuthLoading = false,
+        isWebLoginOpen = false,
+        showWebLoginHint = false,
+        authError = null,
+        mfaChallenge = null,
+        mfaStatusTip = null,
+        mfaCooldownSec = 0,
+        lastUsername = cleanUser.ifEmpty { it.lastUsername },
+        deviceBfpTail = bfp.takeLast(6),
+        currentTab = if (wasOverlay) keepTab else AppTab.SCHEDULE,
+      )
+    }
+    notify(message)
+    if (wasOverlay) {
+      when (keepTab) {
+        AppTab.SCHEDULE -> if (_ui.value.scheduleViewMode == ScheduleViewMode.EXAMS) syncExams() else syncSchedule()
+        AppTab.GRADES -> syncGrades()
+        AppTab.VENUES -> if (_ui.value.showMyBookingsTab) loadMyBookings() else refreshCurrentVenue()
+        AppTab.LIBRARY -> refreshCurrentLibrary()
+        AppTab.ACCOUNT -> if (_ui.value.schedule == null) syncSchedule()
+      }
+    } else {
+      syncSchedule()
+    }
+  }
+
+  fun openRelogin() {
+    _ui.update {
+      it.copy(
+        showLoginOverlay = true,
+        authError = null,
+        mfaChallenge = null,
+        mfaStatusTip = null,
+        showWebLoginHint = false,
+      )
+    }
+  }
+
+  fun closeRelogin() {
+    cooldownJob?.cancel()
+    _ui.update {
+      it.copy(
+        showLoginOverlay = false,
+        authError = null,
+        mfaChallenge = null,
+        mfaStatusTip = null,
+        mfaCooldownSec = 0,
+        showWebLoginHint = false,
+      )
+    }
+  }
+
   fun checkSessionSilently(showToast: Boolean = false) {
     viewModelScope.launch {
       _ui.update { it.copy(isAuthLoading = true, authError = null) }
       when (authRepo.checkSessionState()) {
         SessionCheckState.VALID -> {
-          _ui.update { it.copy(isLoggedIn = true, isAuthLoading = false) }
+          container.cookieJar.setExplicitLogout(false)
+          _ui.update { it.copy(isLoggedIn = true, isSessionExpired = false, isAuthLoading = false) }
           if (showToast) notify("当前账号登录状态正常")
           if (_ui.value.schedule == null) syncSchedule()
         }
         SessionCheckState.EXPIRED -> {
-          val hadSession = _ui.value.isLoggedIn
+          val canBrowseOffline = hasOfflineCache() && !container.cookieJar.isExplicitLogout()
           _ui.update {
             it.copy(
-              isLoggedIn = false,
+              isLoggedIn = canBrowseOffline,
+              isSessionExpired = canBrowseOffline,
               isAuthLoading = false,
               venues = emptyList(),
               daySchedule = null,
               selectedCells = emptyList(),
               myBookings = emptyList(),
+              libraryTree = emptyList(),
+              librarySeats = emptyList(),
+              myLibraryBookings = emptyList(),
             )
           }
-          if (showToast || hadSession) {
-            notify("登录状态已过期，请重新登录")
+          if (showToast) {
+            notify("登录状态已过期，可点击「重新登录」恢复联网")
           }
         }
         SessionCheckState.NETWORK_ERROR -> {
           val hasCookies = container.cookieJar.hasAnyCookies()
-          _ui.update { it.copy(isLoggedIn = hasCookies, isAuthLoading = false) }
+          val canBrowseOffline = hasOfflineCache() && !container.cookieJar.isExplicitLogout()
+          _ui.update {
+            it.copy(
+              isLoggedIn = hasCookies || canBrowseOffline,
+              isSessionExpired = !hasCookies && canBrowseOffline,
+              isAuthLoading = false,
+            )
+          }
           if (showToast) notify("网络异常，暂无法校验登录状态")
         }
       }
@@ -294,10 +401,12 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun login(username: String, password: String, rememberMe: Boolean) {
-    if (username.isBlank() || password.isBlank()) {
+    val cleanUser = username.trim()
+    if (cleanUser.isEmpty() || password.isBlank()) {
       _ui.update { it.copy(authError = "请输入学号/工号和密码") }
       return
     }
+    container.cookieJar.saveLastUsername(cleanUser)
     viewModelScope.launch {
       _ui.update {
         it.copy(
@@ -306,13 +415,12 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
           mfaChallenge = null,
           mfaStatusTip = null,
           showWebLoginHint = false,
+          lastUsername = cleanUser,
         )
       }
-      when (val outcome = authRepo.loginWithPassword(username, password, rememberMe = rememberMe)) {
+      when (val outcome = authRepo.loginWithPassword(cleanUser, password, rememberMe = rememberMe)) {
         is LoginOutcome.LoggedIn -> {
-          _ui.update { it.copy(isLoggedIn = true, isAuthLoading = false, mfaChallenge = null, showWebLoginHint = false) }
-          notify("统一身份认证登录成功！")
-          syncSchedule()
+          onAuthSuccess(cleanUser, if (_ui.value.showLoginOverlay) "重新登录成功" else "统一身份认证登录成功！")
         }
         is LoginOutcome.MfaRequired -> {
           _ui.update {
@@ -351,24 +459,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch {
       when (authRepo.importWebViewSession(rootCookies, authCookies)) {
         SessionCheckState.VALID -> {
-          cooldownJob?.cancel()
-          val bfp = container.cookieJar.getOrCreateDeviceBfp(reset = false)
-          _ui.update {
-            it.copy(
-              isLoggedIn = true,
-              isAuthLoading = false,
-              isWebLoginOpen = false,
-              showWebLoginHint = false,
-              authError = null,
-              mfaChallenge = null,
-              mfaStatusTip = null,
-              mfaCooldownSec = 0,
-              deviceBfpTail = bfp.takeLast(6),
-              currentTab = AppTab.SCHEDULE,
-            )
-          }
-          notify("网页验证登录成功，正在自动同步课表……")
-          syncSchedule()
+          onAuthSuccess(null, if (_ui.value.showLoginOverlay) "重新登录成功" else "网页验证登录成功，正在自动同步课表……")
           onFinished(true, null)
         }
         SessionCheckState.EXPIRED -> {
@@ -439,19 +530,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
       _ui.update { it.copy(isAuthLoading = true, authError = null) }
       when (val outcome = authRepo.submitMfaCode(ch, code, trustDevice)) {
         is LoginOutcome.LoggedIn -> {
-          cooldownJob?.cancel()
-          _ui.update {
-            it.copy(
-              isLoggedIn = true,
-              isAuthLoading = false,
-              mfaChallenge = null,
-              mfaStatusTip = null,
-              mfaCooldownSec = 0,
-              currentTab = AppTab.SCHEDULE,
-            )
-          }
-          notify("二次验证通过，正在自动同步课表……")
-          syncSchedule()
+          onAuthSuccess(ch.reAuthUserId.ifBlank { null }, if (_ui.value.showLoginOverlay) "二次验证通过，已恢复登录" else "二次验证通过，正在自动同步课表……")
         }
         is LoginOutcome.Failed -> {
           val suggestWeb = "回调门户失败" in outcome.message || "完善个人信息" in outcome.message
@@ -479,6 +558,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
 
   fun logout(resetDeviceBfp: Boolean = false) {
     authRepo.clearSession(resetDeviceBfp)
+    container.cookieJar.setExplicitLogout(true)
     tycgRepo.clearToken()
     libraryRepo.clearToken()
     examRepo.clearSessionCache()
@@ -487,6 +567,8 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
     _ui.update {
       it.copy(
         isLoggedIn = false,
+        isSessionExpired = false,
+        showLoginOverlay = false,
         mfaChallenge = null,
         venues = emptyList(),
         daySchedule = null,
@@ -525,6 +607,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
               schedule = snap,
               isSyncingSchedule = false,
               isLoggedIn = true,
+              isSessionExpired = false,
               selectedWeek = ScheduleRepository.currentWeekNumber(snap.termStartDate),
             )
           }
@@ -532,7 +615,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
         },
         onFailure = { e ->
           _ui.update { it.copy(isSyncingSchedule = false) }
-          notify("课表同步失败：${e.message}")
+          handleApiFailure(e, "课表同步失败")
         },
       )
     }
@@ -544,7 +627,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
 
   fun setScheduleViewMode(mode: ScheduleViewMode) {
     _ui.update { it.copy(scheduleViewMode = mode) }
-    if (mode == ScheduleViewMode.EXAMS && _ui.value.exams == null && _ui.value.isLoggedIn && !_ui.value.isSyncingExams) {
+    if (mode == ScheduleViewMode.EXAMS && _ui.value.exams == null && _ui.value.isLoggedIn && !_ui.value.isSessionExpired && !_ui.value.isSyncingExams) {
       syncExams()
     }
   }
@@ -558,7 +641,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
       val preferred = _ui.value.schedule?.let { it.xnm to it.xqm }
       examRepo.syncExams(xnmOverride = xnm, xqmOverride = xqm, preferredTerm = preferred).fold(
         onSuccess = { snap ->
-          _ui.update { it.copy(exams = snap, isSyncingExams = false, isLoggedIn = true) }
+          _ui.update { it.copy(exams = snap, isSyncingExams = false, isLoggedIn = true, isSessionExpired = false) }
           val tip = if (snap.items.isEmpty()) {
             "${snap.semesterLabel} 暂未公布考试安排"
           } else {
@@ -568,7 +651,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
         },
         onFailure = { e ->
           _ui.update { it.copy(isSyncingExams = false) }
-          notify("查询考试安排失败：${e.message}")
+          handleApiFailure(e, "查询考试安排失败")
         },
       )
     }
@@ -669,6 +752,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
               grades = snap,
               isSyncingGrades = false,
               isLoggedIn = true,
+              isSessionExpired = false,
               selectedGradeSemesterKey = nextSelected,
               gradeDetailsById = emptyMap(),
             )
@@ -683,7 +767,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
         },
         onFailure = { e ->
           _ui.update { it.copy(isSyncingGrades = false) }
-          notify("成绩同步失败：${e.message}")
+          handleApiFailure(e, "成绩同步失败")
         },
       )
     }
@@ -747,14 +831,14 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
                 edu.zjnu.campus.ui.components.sportCategoryLabel(it.name),
               )
             }
-          _ui.update { it.copy(venues = list, selectedVenue = chosen, isLoadingVenues = false, isLoggedIn = true) }
+          _ui.update { it.copy(venues = list, selectedVenue = chosen, isLoadingVenues = false, isLoggedIn = true, isSessionExpired = false) }
           if (chosen != null) {
             selectVenue(chosen)
           }
         },
         onFailure = { e ->
           _ui.update { it.copy(isLoadingVenues = false) }
-          notify("读取场馆失败：${e.message}")
+          handleApiFailure(e, "读取场馆失败")
         },
       )
     }
@@ -786,7 +870,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
         },
         onFailure = { e ->
           _ui.update { it.copy(isLoadingVenues = false) }
-          notify("读取开放日期失败：${e.message}")
+          handleApiFailure(e, "读取开放日期失败")
         },
       )
     }
@@ -817,7 +901,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
         },
         onFailure = { e ->
           _ui.update { it.copy(isLoadingVenues = false) }
-          notify("读取空闲场次失败：${e.message}")
+          handleApiFailure(e, "读取空闲场次失败")
         },
       )
     }
@@ -876,11 +960,11 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
       _ui.update { it.copy(isLoadingOrders = true) }
       tycgRepo.getMyBookings().fold(
         onSuccess = { list ->
-          _ui.update { it.copy(myBookings = list, isLoadingOrders = false, isLoggedIn = true) }
+          _ui.update { it.copy(myBookings = list, isLoadingOrders = false, isLoggedIn = true, isSessionExpired = false) }
         },
         onFailure = { e ->
           _ui.update { it.copy(isLoadingOrders = false) }
-          notify("获取预约记录失败：${e.message}")
+          handleApiFailure(e, "获取预约记录失败")
         },
       )
     }
@@ -912,7 +996,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
 
   fun setLibrarySubTab(showBookings: Boolean) {
     _ui.update { it.copy(showMyLibraryTab = showBookings) }
-    if (!_ui.value.isLoggedIn) return
+    if (!_ui.value.isLoggedIn || _ui.value.isSessionExpired) return
     if (showBookings) {
       loadMyLibraryBookings()
     } else if (_ui.value.libraryTree.isEmpty()) {
@@ -964,7 +1048,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
               librarySeatNotice = e.message.orEmpty(),
             )
           }
-          notify("读取图书馆空间列表失败：${e.message}")
+          handleApiFailure(e, "读取图书馆空间列表失败")
         },
       )
     }
@@ -1257,11 +1341,11 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
       _ui.update { it.copy(isLoadingLibraryOrders = true) }
       libraryRepo.getMySeatBookings().fold(
         onSuccess = { list ->
-          _ui.update { it.copy(myLibraryBookings = list, isLoadingLibraryOrders = false, isLoggedIn = true) }
+          _ui.update { it.copy(myLibraryBookings = list, isLoadingLibraryOrders = false, isLoggedIn = true, isSessionExpired = false) }
         },
         onFailure = { e ->
           _ui.update { it.copy(isLoadingLibraryOrders = false) }
-          notify("读取我的座位预约失败：${e.message}")
+          handleApiFailure(e, "读取我的座位预约失败")
         },
       )
     }

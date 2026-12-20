@@ -1,5 +1,10 @@
 package edu.zjnu.campus.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -57,10 +62,13 @@ import edu.zjnu.campus.ui.CampusUiState
 import edu.zjnu.campus.ui.CampusViewModel
 import edu.zjnu.campus.ui.components.FluidCard
 import edu.zjnu.campus.ui.components.FluidCircleIconButton
+import edu.zjnu.campus.ui.components.FluidExpiredCard
 import edu.zjnu.campus.ui.components.FluidHeader
 import edu.zjnu.campus.ui.components.FluidInsetDivider
+import edu.zjnu.campus.ui.components.FluidListSkeleton
 import edu.zjnu.campus.ui.components.FluidPillChip
 import edu.zjnu.campus.ui.components.FluidPrimaryButton
+import edu.zjnu.campus.ui.components.FluidPullToRefreshBox
 import edu.zjnu.campus.ui.components.FluidSecondaryButton
 import edu.zjnu.campus.ui.components.FluidSegmentedControl
 import edu.zjnu.campus.ui.components.fluidClickable
@@ -95,16 +103,28 @@ fun LibraryScreen(
       },
     )
 
-    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-      if (ui.showMyLibraryTab) {
-        MyLibraryBookingsSection(
-          bookings = ui.myLibraryBookings,
-          isLoading = ui.isLoadingLibraryOrders,
-          onBrowseSeats = { vm.setLibrarySubTab(showBookings = false) },
-          onCancelClick = { cancelTarget = it },
-        )
-      } else {
-        LibrarySeatsSection(ui = ui, vm = vm)
+    FluidPullToRefreshBox(
+      isRefreshing = if (ui.showMyLibraryTab) ui.isLoadingLibraryOrders else ui.isLoadingLibrary,
+      onRefresh = { vm.refreshCurrentLibrary() },
+      modifier = Modifier.weight(1f).fillMaxWidth(),
+    ) {
+      AnimatedContent(
+        targetState = ui.showMyLibraryTab,
+        transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+        label = "librarySubTab",
+      ) { showBookings ->
+        if (showBookings) {
+          MyLibraryBookingsSection(
+            bookings = ui.myLibraryBookings,
+            isLoading = ui.isLoadingLibraryOrders,
+            isSessionExpired = ui.isSessionExpired,
+            onBrowseSeats = { vm.setLibrarySubTab(showBookings = false) },
+            onCancelClick = { cancelTarget = it },
+            onRelogin = { vm.openRelogin() },
+          )
+        } else {
+          LibrarySeatsSection(ui = ui, vm = vm)
+        }
       }
     }
   }
@@ -142,14 +162,17 @@ private fun LibrarySeatsSection(
 ) {
   val p = CampusTheme.palette
 
+  if (ui.isSessionExpired && ui.libraryTree.isEmpty()) {
+    FluidExpiredCard(
+      title = "登录已过期",
+      message = "图书馆座位需要联网实时查询，重新登录后即可查看并选座。",
+      onReloginClick = { vm.openRelogin() },
+    )
+    return
+  }
+
   if (ui.isLoadingLibrary && ui.libraryTree.isEmpty()) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-      CircularProgressIndicator(
-        modifier = Modifier.size(26.dp),
-        strokeWidth = 2.5.dp,
-        color = p.accent,
-      )
-    }
+    FluidListSkeleton(cardCount = 3, showSummary = false)
     return
   }
 
@@ -435,19 +458,24 @@ private fun SeatChip(
 private fun MyLibraryBookingsSection(
   bookings: List<LibrarySeatBooking>,
   isLoading: Boolean,
+  isSessionExpired: Boolean,
   onBrowseSeats: () -> Unit,
   onCancelClick: (LibrarySeatBooking) -> Unit,
+  onRelogin: () -> Unit,
 ) {
   val p = CampusTheme.palette
 
+  if (isSessionExpired && bookings.isEmpty()) {
+    FluidExpiredCard(
+      title = "登录已过期",
+      message = "重新登录后即可查看你的图书馆座位预约记录。",
+      onReloginClick = onRelogin,
+    )
+    return
+  }
+
   if (isLoading && bookings.isEmpty()) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-      CircularProgressIndicator(
-        modifier = Modifier.size(26.dp),
-        strokeWidth = 2.5.dp,
-        color = p.accent,
-      )
-    }
+    FluidListSkeleton(cardCount = 2, showSummary = true)
     return
   }
 

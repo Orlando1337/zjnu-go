@@ -2,13 +2,19 @@ package edu.zjnu.campus.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -40,10 +46,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -654,6 +664,187 @@ fun SonnerToast(
         maxLines = 3,
         overflow = TextOverflow.Ellipsis,
       )
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FluidPullToRefreshBox(
+  isRefreshing: Boolean,
+  onRefresh: () -> Unit,
+  modifier: Modifier = Modifier,
+  content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
+) {
+  val p = CampusTheme.palette
+  val state = rememberPullToRefreshState()
+  PullToRefreshBox(
+    isRefreshing = isRefreshing,
+    onRefresh = onRefresh,
+    state = state,
+    modifier = modifier,
+    indicator = {
+      PullToRefreshDefaults.Indicator(
+        state = state,
+        isRefreshing = isRefreshing,
+        modifier = Modifier.align(Alignment.TopCenter),
+        containerColor = p.surface3,
+        color = p.accent,
+      )
+    },
+    content = content,
+  )
+}
+
+@Composable
+fun FluidSkeletonBox(
+  modifier: Modifier = Modifier,
+  shape: Shape = RoundedCornerShape(8.dp),
+) {
+  val p = CampusTheme.palette
+  val transition = rememberInfiniteTransition(label = "skeleton")
+  val alpha by transition.animateFloat(
+    initialValue = 0.45f,
+    targetValue = 0.9f,
+    animationSpec = infiniteRepeatable(
+      animation = tween(durationMillis = 850, easing = EmilEasing.EaseInOut),
+      repeatMode = RepeatMode.Reverse,
+    ),
+    label = "skeletonAlpha",
+  )
+  Box(
+    modifier = modifier
+      .clip(shape)
+      .background(p.surface2.copy(alpha = alpha)),
+  )
+}
+
+@Composable
+fun FluidListSkeleton(
+  cardCount: Int = 3,
+  showSummary: Boolean = true,
+  modifier: Modifier = Modifier,
+) {
+  Column(
+    modifier = modifier
+      .fillMaxSize()
+      .padding(horizontal = 16.dp, vertical = 14.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    if (showSummary) {
+      FluidCard(modifier = Modifier.fillMaxWidth()) {
+        Row(modifier = Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FluidSkeletonBox(modifier = Modifier.fillMaxWidth(0.55f).height(12.dp))
+            FluidSkeletonBox(modifier = Modifier.fillMaxWidth(0.4f).height(26.dp))
+          }
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FluidSkeletonBox(modifier = Modifier.fillMaxWidth(0.55f).height(12.dp))
+            FluidSkeletonBox(modifier = Modifier.fillMaxWidth(0.5f).height(26.dp))
+          }
+        }
+      }
+    }
+    repeat(cardCount) { idx ->
+      FluidCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            FluidSkeletonBox(modifier = Modifier.fillMaxWidth(if (idx % 2 == 0) 0.56f else 0.44f).height(16.dp))
+            FluidSkeletonBox(modifier = Modifier.width(56.dp).height(22.dp), shape = RoundedCornerShape(99.dp))
+          }
+          FluidSkeletonBox(modifier = Modifier.fillMaxWidth(0.75f).height(12.dp))
+          FluidSkeletonBox(modifier = Modifier.fillMaxWidth(0.48f).height(12.dp))
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun FluidSessionExpiredBanner(
+  visible: Boolean,
+  onReloginClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val p = CampusTheme.palette
+  AnimatedVisibility(
+    visible = visible,
+    modifier = modifier,
+    enter = expandVertically(tween(220, easing = EmilEasing.EaseOut)) + fadeIn(tween(180)),
+    exit = shrinkVertically(tween(180, easing = EmilEasing.EaseOut)) + fadeOut(tween(150)),
+  ) {
+    Column(modifier = Modifier.fillMaxWidth().background(p.surface2)) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Row(
+          modifier = Modifier.weight(1f).padding(end = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          StatusDot(color = p.danger, size = 7.dp)
+          Text(
+            text = "登录已过期，当前显示离线缓存",
+            style = MaterialTheme.typography.bodySmall,
+            color = p.ink2,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        Box(
+          modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(p.accentSoft)
+            .fluidClickable(haptic = true, onClick = onReloginClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        ) {
+          Text(
+            text = "重新登录",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = p.accentInk,
+          )
+        }
+      }
+      HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
+    }
+  }
+}
+
+@Composable
+fun FluidExpiredCard(
+  title: String,
+  message: String,
+  onReloginClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val p = CampusTheme.palette
+  Box(modifier = modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
+    FluidCard(modifier = Modifier.fillMaxWidth()) {
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        StatusDot(color = p.danger, size = 9.dp)
+        Text(title, style = MaterialTheme.typography.titleMedium, color = p.ink)
+        Text(
+          text = message,
+          style = MaterialTheme.typography.bodySmall,
+          color = p.muted,
+          textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Spacer(Modifier.height(4.dp))
+        FluidPrimaryButton(
+          text = "重新登录",
+          onClick = onReloginClick,
+          modifier = Modifier.fillMaxWidth(0.7f),
+        )
+      }
     }
   }
 }

@@ -83,7 +83,7 @@ fun AccountScreen(
         .padding(horizontal = 16.dp, vertical = 14.dp),
       verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-      // 1. 账号状态卡片（已登录 / 未登录）
+      // 1. 账号状态卡片（已登录 / 登录已过期 / 未登录）
       FluidCard(modifier = Modifier.fillMaxWidth()) {
         Row(
           modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -95,9 +95,20 @@ fun AccountScreen(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              StatusDot(color = if (ui.isLoggedIn) p.accent else p.muted, size = 8.dp)
+              StatusDot(
+                color = when {
+                  ui.isSessionExpired -> p.danger
+                  ui.isLoggedIn -> p.accent
+                  else -> p.muted
+                },
+                size = 8.dp,
+              )
               Text(
-                text = if (ui.isLoggedIn) "已登录" else "未登录",
+                text = when {
+                  ui.isSessionExpired -> "登录已过期"
+                  ui.isLoggedIn -> "已登录"
+                  else -> "未登录"
+                },
                 style = MaterialTheme.typography.titleMedium,
                 color = p.ink,
               )
@@ -112,17 +123,21 @@ fun AccountScreen(
           Box(
             modifier = Modifier
               .clip(RoundedCornerShape(10.dp))
-              .background(p.surface2)
+              .background(if (ui.isSessionExpired) p.accentSoft else p.surface2)
               .border(0.5.dp, p.hairline, RoundedCornerShape(10.dp))
               .fluidClickable(enabled = !ui.isAuthLoading, haptic = true) {
-                vm.checkSessionSilently(showToast = true)
+                if (ui.isSessionExpired) vm.openRelogin() else vm.checkSessionSilently(showToast = true)
               }
               .padding(horizontal = 14.dp, vertical = 8.dp),
           ) {
             Text(
-              text = if (ui.isAuthLoading) "检测中" else "检测状态",
+              text = when {
+                ui.isSessionExpired -> "重新登录"
+                ui.isAuthLoading -> "检测中"
+                else -> "检测状态"
+              },
               style = MaterialTheme.typography.labelLarge,
-              color = p.ink,
+              color = if (ui.isSessionExpired) p.accentInk else p.ink,
             )
           }
         }

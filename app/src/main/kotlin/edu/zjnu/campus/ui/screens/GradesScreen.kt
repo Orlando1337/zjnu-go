@@ -1,5 +1,7 @@
 package edu.zjnu.campus.ui.screens
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -60,8 +62,10 @@ import edu.zjnu.campus.ui.components.FluidCard
 import edu.zjnu.campus.ui.components.FluidCircleIconButton
 import edu.zjnu.campus.ui.components.FluidHeader
 import edu.zjnu.campus.ui.components.FluidInsetDivider
+import edu.zjnu.campus.ui.components.FluidListSkeleton
 import edu.zjnu.campus.ui.components.FluidPillChip
 import edu.zjnu.campus.ui.components.FluidPrimaryButton
+import edu.zjnu.campus.ui.components.FluidPullToRefreshBox
 import edu.zjnu.campus.ui.components.FluidSectionTitle
 import edu.zjnu.campus.ui.components.FluidSegmentedControl
 import edu.zjnu.campus.ui.components.StatusDot
@@ -161,42 +165,59 @@ fun GradesScreen(
       },
     )
 
-    if (snapshot == null) {
-      GradesEmptyState(
-        isLoggedIn = ui.isLoggedIn,
-        isSyncing = ui.isSyncingGrades,
-        onSync = { vm.syncGrades() },
-        onGoLogin = { vm.selectTab(AppTab.ACCOUNT) },
-      )
-    } else if (allItems.isEmpty()) {
-      Box(modifier = Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
-        FluidCard(modifier = Modifier.fillMaxWidth()) {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Text("暂未查询到已发布成绩", style = MaterialTheme.typography.titleMedium, color = p.ink)
-            Text(
-              text = "可点击下方按钮重新拉取，或点左上角「学期」单独查询指定学期。",
-              style = MaterialTheme.typography.bodySmall,
-              color = p.muted,
-              textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(4.dp))
-            FluidPrimaryButton(
-              text = "重新同步成绩",
-              loading = ui.isSyncingGrades,
-              onClick = { vm.syncGrades() },
-              modifier = Modifier.fillMaxWidth(0.7f),
-            )
+    FluidPullToRefreshBox(
+      isRefreshing = ui.isSyncingGrades,
+      onRefresh = { vm.syncGrades() },
+      modifier = Modifier.weight(1f).fillMaxWidth(),
+    ) {
+      val gradesState = when {
+        snapshot == null && ui.isSyncingGrades -> 0
+        snapshot == null -> 1
+        allItems.isEmpty() -> 2
+        else -> 3
+      }
+      Crossfade(
+        targetState = gradesState,
+        animationSpec = tween(180),
+        label = "gradesContent",
+      ) { state ->
+        when (state) {
+          0 -> FluidListSkeleton(cardCount = 4, showSummary = true)
+          1 -> GradesEmptyState(
+            isLoggedIn = ui.isLoggedIn && !ui.isSessionExpired,
+            isSyncing = ui.isSyncingGrades,
+            onSync = { vm.syncGrades() },
+            onGoLogin = { vm.openRelogin() },
+          )
+          2 -> Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp), contentAlignment = Alignment.Center) {
+            FluidCard(modifier = Modifier.fillMaxWidth()) {
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Text("暂未查询到已发布成绩", style = MaterialTheme.typography.titleMedium, color = p.ink)
+                Text(
+                  text = "可下拉或点击下方按钮重新拉取，或点左上角「学期」单独查询指定学期。",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = p.muted,
+                  textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(4.dp))
+                FluidPrimaryButton(
+                  text = "重新同步成绩",
+                  loading = ui.isSyncingGrades,
+                  onClick = { vm.syncGrades() },
+                  modifier = Modifier.fillMaxWidth(0.7f),
+                )
+              }
+            }
           }
-        }
-      }
-    } else {
-      val syncTime = remember(snapshot.lastSyncedEpochMs) {
-        SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(snapshot.lastSyncedEpochMs))
-      }
+          else -> {
+            val activeSnap = snapshot ?: return@Crossfade
+            val syncTime = remember(activeSnap.lastSyncedEpochMs) {
+              SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(activeSnap.lastSyncedEpochMs))
+            }
 
       LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -297,6 +318,9 @@ fun GradesScreen(
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
           )
+        }
+      }
+          }
         }
       }
     }

@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.EventNote
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,6 +46,7 @@ import edu.zjnu.campus.data.model.ExamItem
 import edu.zjnu.campus.data.model.ExamSnapshot
 import edu.zjnu.campus.ui.components.FluidCard
 import edu.zjnu.campus.ui.components.FluidInsetDivider
+import edu.zjnu.campus.ui.components.FluidListSkeleton
 import edu.zjnu.campus.ui.components.FluidPrimaryButton
 import edu.zjnu.campus.ui.components.FluidSecondaryButton
 import edu.zjnu.campus.ui.components.fluidClickable
@@ -69,13 +69,7 @@ fun ExamScheduleSection(
   val nowTime = remember { LocalTime.now(ExamRepository.SHANGHAI_ZONE) }
 
   if (isSyncing && snapshot == null) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-      CircularProgressIndicator(
-        modifier = Modifier.size(26.dp),
-        strokeWidth = 2.5.dp,
-        color = p.accent,
-      )
-    }
+    FluidListSkeleton(cardCount = 4, showSummary = true)
     return
   }
 

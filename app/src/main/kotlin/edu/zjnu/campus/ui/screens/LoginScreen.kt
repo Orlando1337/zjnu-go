@@ -1,5 +1,11 @@
 package edu.zjnu.campus.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,10 +16,12 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -73,9 +82,10 @@ import edu.zjnu.campus.ui.theme.ThemeMode
 fun LoginScreen(
   ui: CampusUiState,
   vm: CampusViewModel,
+  dismissible: Boolean = false,
 ) {
   val p = CampusTheme.palette
-  var username by remember { mutableStateOf("") }
+  var username by remember(ui.lastUsername) { mutableStateOf(ui.lastUsername) }
   var password by remember { mutableStateOf("") }
   var showPassword by remember { mutableStateOf(false) }
   var rememberMe by remember { mutableStateOf(true) }
@@ -83,6 +93,11 @@ fun LoginScreen(
   var mfaCode by remember { mutableStateOf("") }
   var trustDevice by remember { mutableStateOf(true) }
   var showThemeSheet by remember { mutableStateOf(false) }
+  val isImeVisible = WindowInsets.isImeVisible
+
+  if (dismissible) {
+    BackHandler { vm.closeRelogin() }
+  }
 
   val textFieldColors = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = p.accent,
@@ -104,14 +119,21 @@ fun LoginScreen(
       .navigationBarsPadding()
       .imePadding(),
   ) {
-    // 右上角快捷外观切换
+    // 顶部栏：支持返回离线缓存（重登弹窗态）+ 快捷外观切换
     Row(
       modifier = Modifier
         .fillMaxWidth()
         .padding(horizontal = 16.dp, vertical = 10.dp),
-      horizontalArrangement = Arrangement.End,
+      horizontalArrangement = if (dismissible) Arrangement.SpaceBetween else Arrangement.End,
       verticalAlignment = Alignment.CenterVertically,
     ) {
+      if (dismissible) {
+        FluidCircleIconButton(
+          icon = Icons.Default.Close,
+          contentDescription = "暂不登录，返回离线查看",
+          onClick = { vm.closeRelogin() },
+        )
+      }
       FluidCircleIconButton(
         icon = Icons.Default.Brightness6,
         contentDescription = "切换深浅外观",
@@ -124,38 +146,44 @@ fun LoginScreen(
         .fillMaxSize()
         .verticalScroll(rememberScrollState())
         .padding(horizontal = 20.dp)
-        .padding(top = 64.dp, bottom = 36.dp),
+        .padding(top = if (isImeVisible) 52.dp else 64.dp, bottom = 36.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(20.dp),
+      verticalArrangement = Arrangement.spacedBy(if (isImeVisible) 14.dp else 20.dp),
     ) {
-      // 品牌标头
+      // 品牌标头（键盘弹起时平滑收起 Logo，避免被顶到状态栏裁切）
       Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        Box(
-          modifier = Modifier
-            .size(66.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .border(0.5.dp, p.hairlineStrong, RoundedCornerShape(18.dp)),
-          contentAlignment = Alignment.Center,
+        AnimatedVisibility(
+          visible = !isImeVisible,
+          enter = expandVertically() + fadeIn(),
+          exit = shrinkVertically() + fadeOut(),
         ) {
-          Image(
-            painter = painterResource(id = R.drawable.ic_launcher_background),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-          )
-          Image(
-            painter = painterResource(id = R.drawable.ic_launcher_foreground),
-            contentDescription = "浙师大助手",
+          Box(
             modifier = Modifier
-              .fillMaxSize()
-              .graphicsLayer {
-                scaleX = 1.42f
-                scaleY = 1.42f
-              },
-          )
+              .size(66.dp)
+              .clip(RoundedCornerShape(18.dp))
+              .border(0.5.dp, p.hairlineStrong, RoundedCornerShape(18.dp)),
+            contentAlignment = Alignment.Center,
+          ) {
+            Image(
+              painter = painterResource(id = R.drawable.ic_launcher_background),
+              contentDescription = null,
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.fillMaxSize(),
+            )
+            Image(
+              painter = painterResource(id = R.drawable.ic_launcher_foreground),
+              contentDescription = "浙师大助手",
+              modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                  scaleX = 1.42f
+                  scaleY = 1.42f
+                },
+            )
+          }
         }
         Column(
           horizontalAlignment = Alignment.CenterHorizontally,
@@ -167,7 +195,7 @@ fun LoginScreen(
             color = p.ink,
           )
           Text(
-            text = "请先登录统一身份认证账号进入应用",
+            text = if (dismissible) "登录已过期，重新登录后继续同步" else "请先登录统一身份认证账号进入应用",
             style = MaterialTheme.typography.bodySmall,
             color = p.muted,
           )
