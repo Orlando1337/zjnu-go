@@ -1,5 +1,6 @@
 package edu.zjnu.campus.data.model
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 // ==================== 认证与二验模型 ====================
@@ -317,8 +318,39 @@ data class LibraryDryRunPreview(
 // ==================== 云更新模型 ====================
 
 @Serializable
+data class R2LatestManifest(
+  val tag: String = "",
+  val version: String = "",
+  val name: String = "",
+  @SerialName("apk_name") val apkName: String = "",
+  val url: String = "",
+  @SerialName("latest_url") val latestUrl: String = "",
+  val sha256: String = "",
+  @SerialName("size_bytes") val sizeBytes: Long = 0L,
+  val notes: String = "",
+  @SerialName("published_at") val publishedAt: String = "",
+)
+
+@Serializable
+data class GitHubReleaseApiResponse(
+  @SerialName("tag_name") val tagName: String = "",
+  val name: String = "",
+  val body: String = "",
+  @SerialName("published_at") val publishedAt: String = "",
+  val assets: List<GitHubReleaseAsset> = emptyList(),
+)
+
+@Serializable
+data class GitHubReleaseAsset(
+  val name: String = "",
+  @SerialName("browser_download_url") val browserDownloadUrl: String = "",
+  val size: Long = 0L,
+  val digest: String = "",
+)
+
+@Serializable
 data class CloudReleaseInfo(
-  val versionCode: Int,
+  val versionCode: Int = 0,
   val versionName: String,
   val apkUrl: String,
   val sha256: String = "",
@@ -335,11 +367,18 @@ data class UpdateCheckResult(
   val hasUpdate: Boolean,
   val resolvedApkUrl: String,
   val manifestSourceLabel: String,
+  val displayName: String = latest.versionName,
+  val fallbackApkUrl: String = "",
 )
 
 sealed interface UpdateDownloadState {
   data object Idle : UpdateDownloadState
-  data class Downloading(val downloadedBytes: Long, val totalBytes: Long, val viaMirror: Boolean) : UpdateDownloadState
+  data class Downloading(
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+    val viaMirror: Boolean,
+    val sourceLabel: String = "",
+  ) : UpdateDownloadState
   data object Verifying : UpdateDownloadState
   data class ReadyToInstall(val apkPath: String, val versionName: String) : UpdateDownloadState
   data class Failed(val message: String) : UpdateDownloadState

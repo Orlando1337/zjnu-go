@@ -169,9 +169,9 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
   private var cooldownJob: Job? = null
   private var updateCheckJob: Job? = null
   private var updateDownloadJob: Job? = null
-  private var lastAutoPromptedVersionCode: Int? = null
+  private var lastAutoPromptedVersion: String? = null
   private var lastManualCheckClickMs: Long = 0L
-  private var autoLaunchedInstallerVersionCode: Int? = null
+  private var autoLaunchedInstallerVersion: String? = null
 
   init {
     val hasSavedSession = container.cookieJar.hasAnyCookies()
@@ -208,7 +208,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
       ScheduleSyncWorker.schedulePeriodic(application)
     }
     checkSessionSilently()
-    if (autoCheck && updateSource.isNotBlank()) {
+    if (autoCheck) {
       checkForUpdate(silent = true)
     }
   }
@@ -1267,14 +1267,14 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  // ==================== 云更新（GitHub Releases + SHA-256 校验） ====================
+  // ==================== 云更新（Cloudflare R2 优先 + GitHub Releases API 兜底） ====================
 
   fun saveUpdateSettings(source: String, mirrorPrefix: String) {
     val trimmedSource = source.trim()
     if (trimmedSource.isNotEmpty()) {
       val valid = runCatching { edu.zjnu.campus.data.UpdateRepository.resolveManifestUrl(trimmedSource) }.isSuccess
       if (!valid) {
-        notify("更新源格式无效，请填 owner/repo 或 https:// 开头的 version.json 地址")
+        notify("更新源格式无效，请填 owner/repo 或 https:// 开头的 JSON 地址")
         return
       }
     }
@@ -1311,10 +1311,11 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
         updateRepo.checkForUpdate().fold(
           onSuccess = { result ->
             if (result.hasUpdate) {
-              val skipSilentRepeat = silent && lastAutoPromptedVersionCode == result.latest.versionCode
+              val versionKey = result.latest.versionName.ifBlank { result.latest.versionCode.toString() }
+              val skipSilentRepeat = silent && lastAutoPromptedVersion == versionKey
               if (!skipSilentRepeat) {
                 if (silent) {
-                  lastAutoPromptedVersionCode = result.latest.versionCode
+                  lastAutoPromptedVersion = versionKey
                 }
                 _ui.update { cur ->
                   if (cur.availableUpdate != null) {
@@ -1350,25 +1351,32 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  fun consumeAutoLaunchInstaller(versionCode: Int): Boolean {
-    if (autoLaunchedInstallerVersionCode == versionCode) return false
-    autoLaunchedInstallerVersionCode = versionCode
+  fun consumeAutoLaunchInstaller(versionKey: String): Boolean {
+    if (autoLaunchedInstallerVersion == versionKey) return false
+    autoLaunchedInstallerVersion = versionKey
     return true
   }
 
   fun startDownloadUpdate() {
     val target = _ui.value.availableUpdate ?: return
-    autoLaunchedInstallerVersionCode = null
+    autoLaunchedInstallerVersion = null
     updateDownloadJob?.cancel()
     updateDownloadJob = viewModelScope.launch {
       _ui.update {
-        it.copy(updateDownloadState = UpdateDownloadState.Downloading(0L, target.latest.sizeBytes, viaMirror = false))
+        it.copy(
+          updateDownloadState = UpdateDownloadState.Downloading(
+            downloadedBytes = 0L,
+            totalBytes = target.latest.sizeBytes,
+            viaMirror = target.resolvedApkUrl.startsWith("https://dl.orlando1337.xyz/"),
+            sourceLabel = if (target.resolvedApkUrl.startsWith("https://dl.orlando1337.xyz/")) "R2 镜像" else "GitHub 直连",
+          ),
+        )
       }
       updateRepo.downloadAndVerifyApk(
         result = target,
-        onProgress = { dl, total, viaMirror ->
+        onProgress = { dl, total, viaMirror, sourceLabel ->
           _ui.update {
-            it.copy(updateDownloadState = UpdateDownloadState.Downloading(dl, total, viaMirror))
+            it.copy(updateDownloadState = UpdateDownloadState.Downloading(dl, total, viaMirror, sourceLabel))
           }
         },
         onVerifying = {
@@ -1407,7 +1415,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
   fun dismissUpdateDialog() {
     updateDownloadJob?.cancel()
     updateDownloadJob = null
-    autoLaunchedInstallerVersionCode = null
+    autoLaunchedInstallerVersion = null
     _ui.update {
       it.copy(availableUpdate = null, updateDownloadState = UpdateDownloadState.Idle)
     }

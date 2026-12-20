@@ -165,7 +165,8 @@ private fun CloudUpdateSheet(
 
   if (downloadState is UpdateDownloadState.ReadyToInstall) {
     LaunchedEffect(downloadState.apkPath) {
-      if (vm.consumeAutoLaunchInstaller(update.latest.versionCode)) {
+      val versionKey = update.latest.versionName.ifBlank { update.latest.versionCode.toString() }
+      if (vm.consumeAutoLaunchInstaller(versionKey)) {
         triggerInstall(downloadState.apkPath)
       }
     }
@@ -208,7 +209,7 @@ private fun CloudUpdateSheet(
           color = p.accentInk,
         )
         Text(
-          text = "发现新版本 v${update.latest.versionName}",
+          text = update.displayName.ifBlank { "发现新版本 v${update.latest.versionName}" },
           style = MaterialTheme.typography.titleLarge,
           color = p.ink,
         )
@@ -236,7 +237,11 @@ private fun CloudUpdateSheet(
       when (downloadState) {
         UpdateDownloadState.Idle -> {
           Text(
-            text = "下载完成后将自动校验 SHA-256，覆盖安装保留当前登录态与课表缓存。",
+            text = if (update.latest.sha256.isNotBlank()) {
+              "下载完成后将自动校验 SHA-256，覆盖安装保留当前登录态与课表缓存。"
+            } else {
+              "优先从 R2 镜像下载（失败自动回退 GitHub），覆盖安装保留当前登录态与课表缓存。"
+            },
             style = MaterialTheme.typography.bodySmall,
             color = p.muted,
           )
@@ -244,6 +249,9 @@ private fun CloudUpdateSheet(
         is UpdateDownloadState.Downloading -> {
           val total = downloadState.totalBytes
           val dl = downloadState.downloadedBytes
+          val dlLabel = downloadState.sourceLabel.ifBlank {
+            if (downloadState.viaMirror) "镜像加速" else "直连"
+          }
           if (total > 0L) {
             val progress = (dl.toFloat() / total.toFloat()).coerceIn(0f, 1f)
             LinearProgressIndicator(
@@ -256,7 +264,7 @@ private fun CloudUpdateSheet(
             val dlMb = String.format("%.1f", dl / (1024.0 * 1024.0))
             val totMb = String.format("%.1f", total / (1024.0 * 1024.0))
             Text(
-              text = "正在下载 $pct% · $dlMb / $totMb MB (${if (downloadState.viaMirror) "镜像加速" else "直连"})",
+              text = "正在下载 $pct% · $dlMb / $totMb MB ($dlLabel)",
               style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
               color = p.ink2,
             )
@@ -268,7 +276,7 @@ private fun CloudUpdateSheet(
             )
             val dlMb = String.format("%.1f", dl / (1024.0 * 1024.0))
             Text(
-              text = "正在下载 $dlMb MB (${if (downloadState.viaMirror) "镜像加速" else "直连"})",
+              text = "正在下载 $dlMb MB ($dlLabel)",
               style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
               color = p.ink2,
             )

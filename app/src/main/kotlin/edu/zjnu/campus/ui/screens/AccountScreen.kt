@@ -167,13 +167,10 @@ fun AccountScreen(
       Column {
         FluidSectionTitle("应用更新")
         FluidCard(modifier = Modifier.fillMaxWidth()) {
-          val sourceSummary = buildString {
-            append(ui.updateSource.ifBlank { "未配置更新源" })
-            val mirrorHost = ui.updateMirrorPrefix
-              .removePrefix("https://")
-              .removePrefix("http://")
-              .trimEnd('/')
-            if (mirrorHost.isNotEmpty()) append(" · $mirrorHost") else append(" · 直连")
+          val sourceSummary = if (ui.updateSource.startsWith("https://") && !ui.updateSource.equals(edu.zjnu.campus.data.UpdateRepository.R2_LATEST_MANIFEST_URL, ignoreCase = true)) {
+            ui.updateSource
+          } else {
+            "R2 镜像优先 (dl.orlando1337.xyz) · GitHub 兜底"
           }
           FluidSettingRow(
             title = if (ui.isCheckingUpdate) "正在检查更新…" else "检查云更新",
@@ -345,13 +342,13 @@ fun AccountScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-          Text("GitHub Releases / 自定义 Manifest", style = MaterialTheme.typography.labelMedium, color = p.muted)
+          Text("默认优先 R2 镜像，超时自动回退 GitHub Releases API", style = MaterialTheme.typography.labelMedium, color = p.muted)
           Text("更新源与镜像设置", style = MaterialTheme.typography.titleLarge, color = p.ink)
         }
         OutlinedTextField(
           value = sourceDraft,
           onValueChange = { sourceDraft = it },
-          label = { Text("仓库 (owner/repo) 或 version.json URL") },
+          label = { Text("兜底仓库 (owner/repo) 或自定义 JSON URL") },
           placeholder = { Text("Orlando1337/zjnu-go") },
           singleLine = true,
           shape = RoundedCornerShape(12.dp),
@@ -361,7 +358,7 @@ fun AccountScreen(
         OutlinedTextField(
           value = mirrorDraft,
           onValueChange = { mirrorDraft = it },
-          label = { Text("加速镜像前缀（留空直连）") },
+          label = { Text("GitHub 回退加速前缀（仅 R2 失败时使用）") },
           placeholder = { Text("https://gh-proxy.com/") },
           singleLine = true,
           shape = RoundedCornerShape(12.dp),

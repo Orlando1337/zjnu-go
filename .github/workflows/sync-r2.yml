@@ -20,14 +20,24 @@ jobs:
       - name: Generate latest.json
         run: |
           python3 - << 'EOF'
-          import json, os, glob
+          import json, os, glob, hashlib
 
           with open(os.environ["GITHUB_EVENT_PATH"], "r", encoding="utf-8") as f:
               release = json.load(f)["release"]
 
           tag = release["tag_name"]
           apks = sorted(glob.glob("dist/*.apk"))
-          apk_name = os.path.basename(apks[0]) if apks else ""
+          apk_path = apks[0] if apks else ""
+          apk_name = os.path.basename(apk_path) if apk_path else ""
+          sha256_hex = ""
+          size_bytes = 0
+          if apk_path:
+              size_bytes = os.path.getsize(apk_path)
+              h = hashlib.sha256()
+              with open(apk_path, "rb") as af:
+                  for chunk in iter(lambda: af.read(65536), b""):
+                      h.update(chunk)
+              sha256_hex = h.hexdigest()
 
           data = {
               "tag": tag,
@@ -36,6 +46,8 @@ jobs:
               "apk_name": apk_name,
               "url": f"https://dl.orlando1337.xyz/{tag}/{apk_name}" if apk_name else "",
               "latest_url": f"https://dl.orlando1337.xyz/latest/{apk_name}" if apk_name else "",
+              "sha256": sha256_hex,
+              "size_bytes": size_bytes,
               "notes": release.get("body") or "",
               "published_at": release.get("published_at") or "",
           }

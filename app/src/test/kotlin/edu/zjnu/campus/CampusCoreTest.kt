@@ -977,4 +977,91 @@ class CampusCoreTest {
     assertTrue(AuthRepository.DYNAMIC_CODE_TYPE_MAP.containsKey("3"))
     assertTrue(WrdVpn.toWebVpnUrl("http://authserver.zjnu.edu.cn/authserver/").contains("/authserver/"))
   }
+
+  @Test
+  fun testR2LatestManifestGitHubFallbackAndSemVer() {
+    assertTrue(UpdateRepository.compareSemVer("1.6.2", "1.6.1") > 0)
+    assertTrue(UpdateRepository.compareSemVer("1.10.0", "1.9.9") > 0)
+    assertTrue(UpdateRepository.compareSemVer("2.0", "1.9.9") > 0)
+    assertEquals(0, UpdateRepository.compareSemVer("v1.6.1", "1.6.1"))
+    assertEquals(0, UpdateRepository.compareSemVer("1.6.1+build1", "1.6.1"))
+    assertTrue(UpdateRepository.compareSemVer("1.6.2-beta.1", "1.6.2") < 0)
+    assertTrue(UpdateRepository.compareSemVer("1.6.2-beta.2", "1.6.2-beta.1") > 0)
+    assertTrue(UpdateRepository.compareSemVer("1.6.0", "1.6.1") < 0)
+
+    val r2Raw = """
+      {
+        "tag": "v1.7.0",
+        "version": "1.7.0",
+        "name": "浙师大助手 v1.7.0",
+        "apk_name": "zjnu-go.apk",
+        "url": "https://dl.orlando1337.xyz/v1.7.0/zjnu-go.apk",
+        "latest_url": "https://dl.orlando1337.xyz/latest/zjnu-go.apk",
+        "sha256": "SHA256:CA7B89E7E3E6934E1F1489051FA50DD083E5C898BF75F348C1306222439905F9",
+        "size_bytes": 19269975,
+        "notes": "修复若干问题\n接入 R2 镜像",
+        "published_at": "2026-12-20T09:00:00Z"
+      }
+    """.trimIndent()
+    val r2Res = UpdateRepository.parseR2LatestManifest(
+      rawJson = r2Raw,
+      currentVersionCode = 11,
+      currentVersionName = "1.6.1",
+      githubRepoSlug = "Orlando1337/zjnu-go",
+    )
+    assertTrue(r2Res.hasUpdate)
+    assertEquals("1.7.0", r2Res.latest.versionName)
+    assertEquals("浙师大助手 v1.7.0", r2Res.displayName)
+    assertEquals("修复若干问题\n接入 R2 镜像", r2Res.latest.releaseNotes)
+    assertEquals("ca7b89e7e3e6934e1f1489051fa50dd083e5c898bf75f348c1306222439905f9", r2Res.latest.sha256)
+    assertEquals(19269975L, r2Res.latest.sizeBytes)
+    assertEquals("https://dl.orlando1337.xyz/v1.7.0/zjnu-go.apk", r2Res.resolvedApkUrl)
+    assertEquals("https://github.com/Orlando1337/zjnu-go/releases/download/v1.7.0/zjnu-go.apk", r2Res.fallbackApkUrl)
+    assertEquals("R2 镜像", r2Res.manifestSourceLabel)
+
+    val r2Same = UpdateRepository.parseR2LatestManifest(r2Raw, 12, "1.7.0")
+    assertFalse(r2Same.hasUpdate)
+
+    val dlCandidates = UpdateRepository.buildApkDownloadCandidates(
+      primaryUrl = r2Res.resolvedApkUrl,
+      fallbackUrl = r2Res.fallbackApkUrl,
+      rawMirrorPrefix = "https://gh-proxy.com/",
+    )
+    assertEquals(3, dlCandidates.size)
+    assertEquals("https://dl.orlando1337.xyz/v1.7.0/zjnu-go.apk", dlCandidates[0].url)
+    assertEquals("R2 镜像", dlCandidates[0].label)
+    assertEquals("https://github.com/Orlando1337/zjnu-go/releases/download/v1.7.0/zjnu-go.apk", dlCandidates[1].url)
+    assertEquals("GitHub 直连", dlCandidates[1].label)
+    assertEquals("https://gh-proxy.com/https://github.com/Orlando1337/zjnu-go/releases/download/v1.7.0/zjnu-go.apk", dlCandidates[2].url)
+
+    val ghRaw = """
+      {
+        "tag_name": "v1.7.0",
+        "name": "Release v1.7.0",
+        "body": "GitHub fallback notes",
+        "published_at": "2026-12-20T09:00:00Z",
+        "assets": [
+          {
+            "name": "version.json",
+            "browser_download_url": "https://github.com/Orlando1337/zjnu-go/releases/download/v1.7.0/version.json",
+            "size": 1000
+          },
+          {
+            "name": "zjnu-go.apk",
+            "browser_download_url": "https://github.com/Orlando1337/zjnu-go/releases/download/v1.7.0/zjnu-go.apk",
+            "size": 19269975,
+            "digest": "sha256:ca7b89e7e3e6934e1f1489051fa50dd083e5c898bf75f348c1306222439905f9"
+          }
+        ]
+      }
+    """.trimIndent()
+    val ghRes = UpdateRepository.parseGitHubReleaseApi(ghRaw, 11, "1.6.1")
+    assertTrue(ghRes.hasUpdate)
+    assertEquals("Release v1.7.0", ghRes.displayName)
+    assertEquals("GitHub fallback notes", ghRes.latest.releaseNotes)
+    assertEquals("https://github.com/Orlando1337/zjnu-go/releases/download/v1.7.0/zjnu-go.apk", ghRes.resolvedApkUrl)
+    assertEquals("ca7b89e7e3e6934e1f1489051fa50dd083e5c898bf75f348c1306222439905f9", ghRes.latest.sha256)
+    assertEquals(19269975L, ghRes.latest.sizeBytes)
+    assertEquals("GitHub API", ghRes.manifestSourceLabel)
+  }
 }
