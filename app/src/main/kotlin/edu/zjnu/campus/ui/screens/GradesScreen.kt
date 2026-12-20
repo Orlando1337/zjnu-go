@@ -87,7 +87,6 @@ fun GradesScreen(
       raw
     }
   }
-  val activeCount = remember(allItems) { allItems.count { !it.isOverridden } }
   val overriddenCount = remember(allItems) { allItems.count { it.isOverridden } }
 
   var selectedGrade by remember { mutableStateOf<GradeItem?>(null) }
@@ -102,23 +101,8 @@ fun GradesScreen(
     filteredItems.groupBy { "${it.xnm}|${it.xqm}" }.entries.toList()
   }
 
-  val currentSemesterLabel = remember(ui.selectedGradeSemesterKey, semesterEntries) {
-    if (ui.selectedGradeSemesterKey == null) "全部学期"
-    else semesterEntries.firstOrNull { it.first == ui.selectedGradeSemesterKey }?.third ?: "所选学期"
-  }
-
-  val kickerText = remember(snapshot, semesterEntries.size, ui.selectedGradeSemesterKey, currentSemesterLabel, activeCount) {
-    when {
-      snapshot == null -> "浙江师范大学正方教务"
-      ui.selectedGradeSemesterKey != null -> currentSemesterLabel
-      semesterEntries.isNotEmpty() -> "正方教务 · ${semesterEntries.size} 个学期 · $activeCount 门课程"
-      else -> "浙江师范大学正方教务"
-    }
-  }
-
   Column(modifier = Modifier.fillMaxSize().background(p.bg)) {
     FluidHeader(
-      kicker = kickerText,
       title = "成绩",
       titleContent = {
         Row(

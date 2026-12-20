@@ -132,7 +132,7 @@ fun FluidCard(
 
 @Composable
 fun FluidHeader(
-  kicker: String,
+  kicker: String = "",
   title: String,
   modifier: Modifier = Modifier,
   titleContent: (@Composable () -> Unit)? = null,
@@ -150,18 +150,20 @@ fun FluidHeader(
       modifier = Modifier
         .fillMaxWidth()
         .padding(start = 18.dp, end = 16.dp, top = 10.dp, bottom = if (bottomContent == null) 12.dp else 8.dp),
-      verticalAlignment = Alignment.Bottom,
+      verticalAlignment = if (kicker.isNotBlank()) Alignment.Bottom else Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
       Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = kicker,
-          style = MaterialTheme.typography.labelMedium,
-          color = p.muted,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(2.dp))
+        if (kicker.isNotBlank()) {
+          Text(
+            text = kicker,
+            style = MaterialTheme.typography.labelMedium,
+            color = p.muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Spacer(Modifier.height(2.dp))
+        }
         if (titleContent != null) {
           titleContent()
         } else {

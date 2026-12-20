@@ -889,4 +889,92 @@ class CampusCoreTest {
       "周二",
     ))
   }
+
+  @Test
+  fun testMfaCallbackDiagnosticAndJsonReAuthParams() {
+    val html = """
+      <html><body><script>
+      var reAuthParams = {"reAuthType":"4","isMultifactor":"true","isSleepAccount":"0","service":"https:\/\/webvpn.zjnu.edu.cn\/login?cas_login=true\u0026foo=1","reAuthUserId":"u1"};
+      </script><div class="reauth-tab-item" data-type="4">企业微信验证码</div></body></html>
+    """.trimIndent()
+    val ch = AuthRepository.parseMfaChallenge(
+      "https://webvpn.zjnu.edu.cn/http/abc/authserver/reAuthCheck/reAuthLoginView.do?isMultifactor=true",
+      html,
+      "fallback",
+    )
+    assertNotNull(ch)
+    assertEquals("https://webvpn.zjnu.edu.cn/login?cas_login=true&foo=1", ch!!.service)
+
+    val msg = AuthRepository.describeCallbackFailure(
+      statusCode = 200,
+      finalUrl = "https://webvpn.zjnu.edu.cn/http/abc/authserver/reAuthCheck/reAuthLoginView.do?isMultifactor=true",
+      html = "<html><head><title>统一身份认证</title></head><body></body></html>",
+      bfpOk = true,
+      hasBfpCookie = false,
+    )
+    assertTrue("仍停留在二次验证页" in msg)
+    assertTrue("bfp=true/false" in msg)
+  }
+
+  @Test
+  fun testImproveInfoDetectionAndDiagnostic() {
+    val improveUrl = "https://webvpn.zjnu.edu.cn/http/abc/authserver/improveInfo/improveUserInfo.do?service=foo"
+    assertTrue(AuthRepository.looksLikeImproveInfo(improveUrl, "<html></html>"))
+    assertTrue(
+      AuthRepository.looksLikeImproveInfo(
+        "https://webvpn.zjnu.edu.cn/http/abc/authserver/other.do",
+        "<html><head><title>完善个人信息</title></head></html>",
+      ),
+    )
+    assertFalse(
+      AuthRepository.looksLikeImproveInfo(
+        "https://webvpn.zjnu.edu.cn/http/abc/authserver/login",
+        "<html><head><title>统一身份认证</title></head></html>",
+      ),
+    )
+    val msg = AuthRepository.describeCallbackFailure(
+      statusCode = 200,
+      finalUrl = improveUrl,
+      html = "<html><head><title>统一身份认证</title></head><body></body></html>",
+      bfpOk = true,
+      hasBfpCookie = true,
+    )
+    assertTrue("跳转至完善个人信息页" in msg)
+  }
+
+  @Test
+  fun testParseMfaChallengeIncludesSmsEmailAndVariantMarkup() {
+    val desktopHtml = """
+      <html><body>
+        <script>var reAuthParams = {"reAuthType":"4","isMultifactor":"true","isSleepAccount":"0","service":"https://webvpn.zjnu.edu.cn/login","reAuthUserId":"u1"};</script>
+        <div id="tab_4" class="reauth-tab-item reauth-tab-active" data-type="4">企业微信验证码</div>
+        <div id="tab_3" class="reauth-tab-item" data-type="3">短信验证码</div>
+        <a id="11" class="reauth-tab-more-item">邮箱验证码</a>
+      </body></html>
+    """.trimIndent()
+    val ch = AuthRepository.parseMfaChallenge(
+      "https://webvpn.zjnu.edu.cn/http/abc/authserver/reAuthCheck/reAuthLoginView.do?isMultifactor=true",
+      desktopHtml,
+      "u1",
+    )
+    assertNotNull(ch)
+    assertEquals(listOf("4", "3", "11"), ch!!.methods.map { it.type })
+    assertEquals("reAuthDynamicCodeType", ch.methods.first { it.type == "3" }.authCodeTypeName)
+
+    val variantHtml = """
+      <html><body>
+        <script>var reAuthParams = {"reAuthType":"4","isMultifactor":"true","isSleepAccount":"0","service":"https://webvpn.zjnu.edu.cn/login","reAuthUserId":"u1"};</script>
+        <a id="3" onclick="changeReAuthType(this)">短信验证码</a>
+      </body></html>
+    """.trimIndent()
+    val ch2 = AuthRepository.parseMfaChallenge(
+      "https://webvpn.zjnu.edu.cn/http/abc/authserver/reAuthCheck/reAuthLoginView.do?isMultifactor=true",
+      variantHtml,
+      "u1",
+    )
+    assertNotNull(ch2)
+    assertEquals(listOf("3", "4"), ch2!!.methods.map { it.type })
+    assertTrue(AuthRepository.DYNAMIC_CODE_TYPE_MAP.containsKey("3"))
+    assertTrue(WrdVpn.toWebVpnUrl("http://authserver.zjnu.edu.cn/authserver/").contains("/authserver/"))
+  }
 }

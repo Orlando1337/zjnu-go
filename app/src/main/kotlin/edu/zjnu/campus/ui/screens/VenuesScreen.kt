@@ -90,7 +90,6 @@ fun VenuesScreen(
   Box(modifier = Modifier.fillMaxSize().background(p.bg)) {
     Column(modifier = Modifier.fillMaxSize()) {
       FluidHeader(
-        kicker = if (ui.showMyBookingsTab) "订单与退场管理" else "浙江师范大学体育场馆",
         title = "场馆",
         actions = {
           FluidCircleIconButton(

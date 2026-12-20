@@ -19,6 +19,9 @@ object CampusConstants {
   const val DEFAULT_VENUE_ID = 236
   const val USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+  // 与已验证的 Python 参考脚本一致：authserver 在桌面 UA 下稳定返回完整的二验标签页（企业微信/短信/邮箱）
+  const val AUTH_USER_AGENT =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 }
 
 object WrdVpn {

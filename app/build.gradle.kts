@@ -13,8 +13,8 @@ android {
     applicationId = "edu.zjnu.campus"
     minSdk = 26
     targetSdk = 36
-    versionCode = 10
-    versionName = "1.6.0"
+    versionCode = 11
+    versionName = "1.6.1"
 
     val defaultUpdateRepo = (project.findProperty("zjnuUpdateRepo") as String? ?: "").trim()
     val defaultUpdateMirror = (project.findProperty("zjnuUpdateMirror") as String? ?: "https://gh-proxy.com/").trim()

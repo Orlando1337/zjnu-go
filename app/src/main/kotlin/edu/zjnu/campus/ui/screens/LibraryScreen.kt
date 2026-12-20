@@ -77,7 +77,6 @@ fun LibraryScreen(
 
   Column(modifier = Modifier.fillMaxSize().background(p.bg)) {
     FluidHeader(
-      kicker = if (ui.showMyLibraryTab) "座位记录" else "图书馆座位 · 人工确认",
       title = "空间",
       actions = {
         FluidCircleIconButton(

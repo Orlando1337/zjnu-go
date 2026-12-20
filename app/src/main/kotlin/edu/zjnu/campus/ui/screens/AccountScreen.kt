@@ -78,7 +78,7 @@ fun AccountScreen(
   )
 
   Column(modifier = Modifier.fillMaxSize().background(p.bg)) {
-    FluidHeader(kicker = "个人账号与系统设置", title = "账号")
+    FluidHeader(title = "账号")
 
     Column(
       modifier = Modifier

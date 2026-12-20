@@ -79,6 +79,8 @@ data class CampusUiState(
   val mfaStatusTip: String? = null,
   val mfaCooldownSec: Int = 0,
   val deviceBfpTail: String = "",
+  val showWebLoginHint: Boolean = false,
+  val isWebLoginOpen: Boolean = false,
 
   // 课表状态
   val schedule: ScheduleSnapshot? = null,
@@ -297,10 +299,18 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
       return
     }
     viewModelScope.launch {
-      _ui.update { it.copy(isAuthLoading = true, authError = null, mfaChallenge = null, mfaStatusTip = null) }
+      _ui.update {
+        it.copy(
+          isAuthLoading = true,
+          authError = null,
+          mfaChallenge = null,
+          mfaStatusTip = null,
+          showWebLoginHint = false,
+        )
+      }
       when (val outcome = authRepo.loginWithPassword(username, password, rememberMe = rememberMe)) {
         is LoginOutcome.LoggedIn -> {
-          _ui.update { it.copy(isLoggedIn = true, isAuthLoading = false, mfaChallenge = null) }
+          _ui.update { it.copy(isLoggedIn = true, isAuthLoading = false, mfaChallenge = null, showWebLoginHint = false) }
           notify("统一身份认证登录成功！")
           syncSchedule()
         }
@@ -310,14 +320,62 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
               isAuthLoading = false,
               mfaChallenge = outcome.challenge,
               mfaStatusTip = "检测到非可信设备，请选择验证方式并获取验证码",
+              showWebLoginHint = false,
             )
           }
         }
         is LoginOutcome.CaptchaRequired -> {
-          _ui.update { it.copy(isAuthLoading = false, authError = outcome.message) }
+          _ui.update { it.copy(isAuthLoading = false, authError = outcome.message, showWebLoginHint = true) }
         }
         is LoginOutcome.Failed -> {
-          _ui.update { it.copy(isAuthLoading = false, authError = outcome.message) }
+          val suggestWeb = "完善个人信息" in outcome.message || "未跳转到预期登录页" in outcome.message
+          _ui.update { it.copy(isAuthLoading = false, authError = outcome.message, showWebLoginHint = suggestWeb) }
+        }
+      }
+    }
+  }
+
+  fun openWebLogin() {
+    _ui.update { it.copy(isWebLoginOpen = true) }
+  }
+
+  fun closeWebLogin() {
+    _ui.update { it.copy(isWebLoginOpen = false) }
+  }
+
+  fun completeWebViewLogin(
+    rootCookies: String?,
+    authCookies: String?,
+    onFinished: (Boolean, String?) -> Unit,
+  ) {
+    viewModelScope.launch {
+      when (authRepo.importWebViewSession(rootCookies, authCookies)) {
+        SessionCheckState.VALID -> {
+          cooldownJob?.cancel()
+          val bfp = container.cookieJar.getOrCreateDeviceBfp(reset = false)
+          _ui.update {
+            it.copy(
+              isLoggedIn = true,
+              isAuthLoading = false,
+              isWebLoginOpen = false,
+              showWebLoginHint = false,
+              authError = null,
+              mfaChallenge = null,
+              mfaStatusTip = null,
+              mfaCooldownSec = 0,
+              deviceBfpTail = bfp.takeLast(6),
+              currentTab = AppTab.SCHEDULE,
+            )
+          }
+          notify("网页验证登录成功，正在自动同步课表……")
+          syncSchedule()
+          onFinished(true, null)
+        }
+        SessionCheckState.EXPIRED -> {
+          onFinished(false, "尚未检测到有效门户登录态，请确认已进入「资源访问控制系统」后再试")
+        }
+        SessionCheckState.NETWORK_ERROR -> {
+          onFinished(false, "网络异常，暂无法校验网页登录态，请稍后重试")
         }
       }
     }
@@ -329,10 +387,12 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
       _ui.update { it.copy(isAuthLoading = true, authError = null) }
       authRepo.switchMfaMethod(ch, targetType).fold(
         onSuccess = { updated ->
+          cooldownJob?.cancel()
           _ui.update {
             it.copy(
               isAuthLoading = false,
               mfaChallenge = updated,
+              mfaCooldownSec = 0,
               mfaStatusTip = "已切换验证方式，请点击「发送验证码」",
             )
           }
@@ -394,7 +454,8 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
           syncSchedule()
         }
         is LoginOutcome.Failed -> {
-          _ui.update { it.copy(isAuthLoading = false, authError = outcome.message) }
+          val suggestWeb = "回调门户失败" in outcome.message || "完善个人信息" in outcome.message
+          _ui.update { it.copy(isAuthLoading = false, authError = outcome.message, showWebLoginHint = suggestWeb) }
         }
         else -> {
           _ui.update { it.copy(isAuthLoading = false, authError = "二验未完成，请重试") }
@@ -405,7 +466,15 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
 
   fun cancelMfa() {
     cooldownJob?.cancel()
-    _ui.update { it.copy(mfaChallenge = null, mfaStatusTip = null, mfaCooldownSec = 0, authError = null) }
+    _ui.update {
+      it.copy(
+        mfaChallenge = null,
+        mfaStatusTip = null,
+        mfaCooldownSec = 0,
+        authError = null,
+        showWebLoginHint = false,
+      )
+    }
   }
 
   fun logout(resetDeviceBfp: Boolean = false) {

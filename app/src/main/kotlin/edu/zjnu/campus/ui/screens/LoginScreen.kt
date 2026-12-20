@@ -176,12 +176,21 @@ fun LoginScreen(
 
       if (ui.authError != null) {
         FluidCard(modifier = Modifier.fillMaxWidth(), backgroundColor = p.dangerSoft) {
-          Text(
-            text = ui.authError,
-            modifier = Modifier.padding(14.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = p.danger,
-          )
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+              text = ui.authError,
+              style = MaterialTheme.typography.bodySmall,
+              color = p.danger,
+            )
+            if (ui.showWebLoginHint) {
+              FluidSecondaryButton(
+                text = "在应用内网页完成验证 / 登录",
+                enabled = !ui.isAuthLoading,
+                onClick = { vm.openWebLogin() },
+                modifier = Modifier.fillMaxWidth(),
+              )
+            }
+          }
         }
       }
 
@@ -258,6 +267,13 @@ fun LoginScreen(
                   modifier = Modifier.weight(1.4f),
                 )
               }
+
+              FluidSecondaryButton(
+                text = "未收到或验证异常？改用网页验证",
+                enabled = !ui.isAuthLoading,
+                onClick = { vm.openWebLogin() },
+                modifier = Modifier.fillMaxWidth(),
+              )
             }
           }
         }
@@ -311,6 +327,12 @@ fun LoginScreen(
               },
               modifier = Modifier.fillMaxWidth(),
             )
+            FluidSecondaryButton(
+              text = "网页登录（支持滑块 / 验证码 / 短信二验）",
+              enabled = !ui.isAuthLoading,
+              onClick = { vm.openWebLogin() },
+              modifier = Modifier.fillMaxWidth(),
+            )
           }
         }
       }
@@ -322,6 +344,15 @@ fun LoginScreen(
         textAlign = TextAlign.Center,
       )
     }
+  }
+
+  if (ui.isWebLoginOpen) {
+    WebViewLoginDialog(
+      onDismiss = { vm.closeWebLogin() },
+      onCookiesCaptured = { rootCookies, authCookies, onFinished ->
+        vm.completeWebViewLogin(rootCookies, authCookies, onFinished)
+      },
+    )
   }
 
   if (showThemeSheet) {

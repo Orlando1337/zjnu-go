@@ -115,6 +115,55 @@ class PersistentCookieJar(private val prefs: SharedPreferences) : CookieJar {
 
   fun hasAnyCookies(): Boolean = synchronized(lock) { cookies.isNotEmpty() }
 
+  fun hasCookieNamed(url: HttpUrl, name: String): Boolean =
+    loadForRequest(url).any { it.name.equals(name, ignoreCase = true) && it.value.isNotBlank() }
+
+  fun importCookieHeader(
+    url: HttpUrl,
+    cookieHeader: String,
+    pathOverride: String = "/",
+    skipNames: Set<String> = emptySet(),
+  ): Map<String, String> {
+    if (cookieHeader.isBlank()) return emptyMap()
+    val imported = linkedMapOf<String, String>()
+    val expiresAt = System.currentTimeMillis() + 7L * 24 * 60 * 60 * 1000L
+    val domain = url.host.lowercase()
+    val lowerSkip = skipNames.map { it.lowercase() }.toSet()
+    synchronized(lock) {
+      cookieHeader.split(";").forEach { rawPair ->
+        val eq = rawPair.indexOf('=')
+        if (eq <= 0) return@forEach
+        val name = rawPair.substring(0, eq).trim()
+        val value = rawPair.substring(eq + 1).trim()
+        if (name.isEmpty() || name.lowercase() in lowerSkip) return@forEach
+        val key = cookieKey(domain, pathOverride, name)
+        cookies[key] = StoredCookie(
+          name = name,
+          value = value,
+          domain = domain,
+          path = pathOverride,
+          expiresAt = expiresAt,
+          secure = url.isHttps,
+          httpOnly = false,
+          hostOnly = true,
+        )
+        imported[name] = value
+      }
+      if (imported.isNotEmpty()) {
+        saveToDiskLocked()
+      }
+    }
+    return imported
+  }
+
+  fun saveDeviceBfp(bfp: String) {
+    val normalized = bfp.trim().uppercase()
+    if (!normalized.matches(Regex("[0-9A-F]{32}"))) return
+    synchronized(lock) {
+      prefs.edit().putString(KEY_BFP, normalized).apply()
+    }
+  }
+
   fun clearSessionCookies() {
     synchronized(lock) {
       cookies.clear()
@@ -167,13 +216,14 @@ object CampusHttp {
     client: OkHttpClient,
     startUrl: String,
     maxHops: Int = 20,
+    userAgent: String = CampusConstants.USER_AGENT,
   ): RedirectTraceResult {
     var currentUrl = startUrl
     var lastFragment: String? = null
     for (hop in 0 until maxHops) {
       val req = Request.Builder()
         .url(currentUrl)
-        .header("User-Agent", CampusConstants.USER_AGENT)
+        .header("User-Agent", userAgent)
         .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
         .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
         .get()
