@@ -1,0 +1,29 @@
+name: Sync Release to R2
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          gh release download "${{ github.event.release.tag_name }}" --repo "${{ github.repository }}" --dir dist
+
+      - name: Upload to Cloudflare R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          TAG="${{ github.event.release.tag_name }}"
+          ENDPOINT="https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          aws s3 cp dist/ "s3://${{ secrets.R2_BUCKET }}/${TAG}/" --recursive --endpoint-url "$ENDPOINT"
+          aws s3 cp dist/ "s3://${{ secrets.R2_BUCKET }}/latest/" --recursive --endpoint-url "$ENDPOINT"
