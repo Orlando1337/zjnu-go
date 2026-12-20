@@ -34,8 +34,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -68,7 +66,6 @@ import edu.zjnu.campus.ui.components.FluidCard
 import edu.zjnu.campus.ui.components.FluidExpiredCard
 import edu.zjnu.campus.ui.components.FluidListSkeleton
 import edu.zjnu.campus.ui.components.FluidPullToRefreshBox
-import edu.zjnu.campus.ui.components.FluidCircleIconButton
 import edu.zjnu.campus.ui.components.FluidHeader
 import edu.zjnu.campus.ui.components.FluidInsetDivider
 import edu.zjnu.campus.ui.components.FluidPillChip
@@ -96,16 +93,6 @@ fun VenuesScreen(
     Column(modifier = Modifier.fillMaxSize()) {
       FluidHeader(
         title = "场馆",
-        actions = {
-          FluidCircleIconButton(
-            icon = Icons.Default.Refresh,
-            contentDescription = if (ui.showMyBookingsTab) "刷新预约记录" else "刷新空闲场地",
-            loading = if (ui.showMyBookingsTab) ui.isLoadingOrders else ui.isLoadingVenues,
-            onClick = {
-              if (ui.showMyBookingsTab) vm.loadMyBookings() else vm.refreshCurrentVenue()
-            },
-          )
-        },
         bottomContent = {
           FluidSegmentedControl(
             options = listOf("空闲场地", "我的预约"),

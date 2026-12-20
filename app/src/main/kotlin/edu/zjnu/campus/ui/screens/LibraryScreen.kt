@@ -31,7 +31,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocalLibrary
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -61,7 +60,6 @@ import edu.zjnu.campus.data.model.LibrarySeatItem
 import edu.zjnu.campus.ui.CampusUiState
 import edu.zjnu.campus.ui.CampusViewModel
 import edu.zjnu.campus.ui.components.FluidCard
-import edu.zjnu.campus.ui.components.FluidCircleIconButton
 import edu.zjnu.campus.ui.components.FluidExpiredCard
 import edu.zjnu.campus.ui.components.FluidHeader
 import edu.zjnu.campus.ui.components.FluidInsetDivider
@@ -86,14 +84,6 @@ fun LibraryScreen(
   Column(modifier = Modifier.fillMaxSize().background(p.bg)) {
     FluidHeader(
       title = "空间",
-      actions = {
-        FluidCircleIconButton(
-          icon = Icons.Default.Refresh,
-          contentDescription = if (ui.showMyLibraryTab) "刷新我的座位" else "刷新座位状态",
-          loading = if (ui.showMyLibraryTab) ui.isLoadingLibraryOrders else ui.isLoadingLibrary,
-          onClick = { vm.refreshCurrentLibrary() },
-        )
-      },
       bottomContent = {
         FluidSegmentedControl(
           options = listOf("找座位", "我的座位"),

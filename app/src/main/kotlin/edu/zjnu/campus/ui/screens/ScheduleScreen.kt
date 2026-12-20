@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -171,12 +170,6 @@ fun ScheduleScreen(
             },
           )
         }
-        FluidCircleIconButton(
-          icon = Icons.Default.Sync,
-          contentDescription = if (isExamMode) "同步考试安排" else "同步课表",
-          loading = if (isExamMode) ui.isSyncingExams else ui.isSyncingSchedule,
-          onClick = { if (isExamMode) vm.syncExams() else vm.syncSchedule() },
-        )
       },
       bottomContent = {
         FluidSegmentedControl(

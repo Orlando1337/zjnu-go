@@ -27,7 +27,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.School
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -59,7 +58,6 @@ import edu.zjnu.campus.ui.AppTab
 import edu.zjnu.campus.ui.CampusUiState
 import edu.zjnu.campus.ui.CampusViewModel
 import edu.zjnu.campus.ui.components.FluidCard
-import edu.zjnu.campus.ui.components.FluidCircleIconButton
 import edu.zjnu.campus.ui.components.FluidHeader
 import edu.zjnu.campus.ui.components.FluidInsetDivider
 import edu.zjnu.campus.ui.components.FluidListSkeleton
@@ -143,14 +141,6 @@ fun GradesScreen(
             }
           }
         }
-      },
-      actions = {
-        FluidCircleIconButton(
-          icon = Icons.Default.Sync,
-          contentDescription = "同步成绩",
-          loading = ui.isSyncingGrades,
-          onClick = { vm.syncGrades() },
-        )
       },
       bottomContent = if (allItems.isNotEmpty()) {
         {
