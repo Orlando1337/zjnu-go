@@ -16,6 +16,7 @@ param(
     [string]$Notes = "常规更新与问题修复",
     [switch]$ForceUpdate,
     [switch]$SkipTests,
+    [switch]$DebugBuild,
     [switch]$Upload
 )
 
@@ -85,7 +86,19 @@ if ($Bump -or -not [string]::IsNullOrWhiteSpace($VersionName)) {
     Write-Host "[*] 当前版本: v$newName (versionCode=$newCode)" -ForegroundColor Cyan
 }
 
-# 3. 编译 APK（使用本机固定 debug keystore，确保覆盖安装保留手机上的登录态与课表）
+# 3. 编译 APK（默认正式 Release + R8 瘦身 + 正式签名；加 -DebugBuild 才回退 Debug 测试签名）
+$useRelease = -not $DebugBuild
+if ($useRelease) {
+    $ksPropsPath = Join-Path $ProjectRoot "keystore.properties"
+    $hasEnvSigning = -not [string]::IsNullOrWhiteSpace($env:ZJNU_KEYSTORE_PATH) -and
+        -not [string]::IsNullOrWhiteSpace($env:ZJNU_KEYSTORE_PASSWORD) -and
+        -not [string]::IsNullOrWhiteSpace($env:ZJNU_KEY_ALIAS) -and
+        -not [string]::IsNullOrWhiteSpace($env:ZJNU_KEY_PASSWORD)
+    if (-not (Test-Path $ksPropsPath) -and -not $hasEnvSigning) {
+        throw "未检测到正式签名配置（keystore.properties 或 ZJNU_KEYSTORE_* 环境变量）。请先参考 keystore.properties.example 配置正式 Keystore，或显式传 -DebugBuild。"
+    }
+}
+
 Push-Location $ProjectRoot
 try {
     if (-not $env:ANDROID_HOME) {
@@ -94,7 +107,7 @@ try {
     }
     $gradleTasks = @()
     if (-not $SkipTests) { $gradleTasks += "testDebugUnitTest" }
-    $gradleTasks += "assembleDebug"
+    $gradleTasks += if ($useRelease) { "assembleRelease" } else { "assembleDebug" }
     $gradleArgs = $gradleTasks + @("--no-daemon")
     if (-not [string]::IsNullOrWhiteSpace($Repo)) {
         $gradleArgs += "-PzjnuUpdateRepo=$Repo"
@@ -112,9 +125,13 @@ try {
 }
 
 # 4. 打包产物 + 计算 SHA-256 + 生成 version.json
-$builtApk = Join-Path $ProjectRoot "app\build\outputs\apk\debug\app-debug.apk"
+$builtApk = if ($useRelease) {
+    Join-Path $ProjectRoot "app\build\outputs\apk\release\app-release.apk"
+} else {
+    Join-Path $ProjectRoot "app\build\outputs\apk\debug\app-debug.apk"
+}
 if (-not (Test-Path $builtApk)) {
-    throw "构建完成但未找到 APK: $builtApk"
+    throw "构建完成但未找到已签名 APK: $builtApk（请确认 keystore.properties 中 storeFile/密码/别名正确，未生成 unsigned 包）"
 }
 
 $tag = "v$newName"
