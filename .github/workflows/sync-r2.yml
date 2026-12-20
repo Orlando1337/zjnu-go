@@ -17,6 +17,33 @@ jobs:
           mkdir -p dist
           gh release download "${{ github.event.release.tag_name }}" --repo "${{ github.repository }}" --dir dist
 
+      - name: Generate latest.json
+        run: |
+          python3 - << 'EOF'
+          import json, os, glob
+
+          with open(os.environ["GITHUB_EVENT_PATH"], "r", encoding="utf-8") as f:
+              release = json.load(f)["release"]
+
+          tag = release["tag_name"]
+          apks = sorted(glob.glob("dist/*.apk"))
+          apk_name = os.path.basename(apks[0]) if apks else ""
+
+          data = {
+              "tag": tag,
+              "version": tag.lstrip("vV"),
+              "name": release.get("name") or tag,
+              "apk_name": apk_name,
+              "url": f"https://dl.orlando1337.xyz/{tag}/{apk_name}" if apk_name else "",
+              "latest_url": f"https://dl.orlando1337.xyz/latest/{apk_name}" if apk_name else "",
+              "notes": release.get("body") or "",
+              "published_at": release.get("published_at") or "",
+          }
+
+          with open("latest.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+          EOF
+
       - name: Upload to Cloudflare R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -27,3 +54,7 @@ jobs:
           ENDPOINT="https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           aws s3 cp dist/ "s3://${{ secrets.R2_BUCKET }}/${TAG}/" --recursive --endpoint-url "$ENDPOINT"
           aws s3 cp dist/ "s3://${{ secrets.R2_BUCKET }}/latest/" --recursive --endpoint-url "$ENDPOINT"
+          aws s3 cp latest.json "s3://${{ secrets.R2_BUCKET }}/latest.json" \
+            --content-type "application/json; charset=utf-8" \
+            --cache-control "no-cache, max-age=60" \
+            --endpoint-url "$ENDPOINT"
